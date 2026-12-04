@@ -56,7 +56,7 @@ commands:
             pip install aesfile@git+https://github.com/bibi21000/AesFile
             #~ pip install tinkfile@git+https://github.com/bibi21000/TinkFile
             pip install pycoffer@git+https://github.com/bibi21000/PyCoffer
-    - save_cache:
+      - save_cache:
           key: pip-v1-{{ arch }}-{{ checksum "/tmp/python-version" }}-{{ checksum "pyproject.toml" }}
           paths:
             - ~/.cache/pip
