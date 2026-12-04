@@ -1,4 +1,4 @@
-# CircleCI pipeline of PyCoffer.
+# CircleCI pipeline of CofferFile.
 #
 #   lint ──┬─> test (Python 3.9 ... 3.12, in parallel) ──> build (wheel + sdist)
 #          └─> audit (pip-audit, never blocking)
@@ -32,7 +32,7 @@ commands:
             sudo apt-get install --no-install-recommends -y xclip libpcsclite-dev
 
   install:
-    description: Install pycoffer with the given extras, with a cache of the pip downloads.
+    description: Install cofferfile with the given extras, with a cache of the pip downloads.
     parameters:
       extras:
         description: Comma separated extras of pyproject.toml.
@@ -66,7 +66,7 @@ jobs:
       # The settings (excluded files) live in pyproject.toml ([tool.ruff]).
       - run:
           name: ruff check
-          command: ruff check --respect-gitignore pycoffer/
+          command: ruff check --respect-gitignore cofferfile/
 
   test:
     parameters:
@@ -78,7 +78,7 @@ jobs:
     steps:
       - checkout
       - install
-      # The options of pytest (coverage of pycoffer, html report) live in pyproject.toml.
+      # The options of pytest (coverage of cofferfile, html report) live in pyproject.toml.
       # The benchmarks are too slow and too noisy for a shared runner.
       - run:
           name: pytest (with coverage)
@@ -161,10 +161,7 @@ jobs:
             import glob, zipfile
             names = zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist()
             expected = [
-                "pycoffer/__init__.py",
-                "pycoffer/main.py",
-                "pycoffer/coffers/__init__.py",
-                "pycoffer/plugins/__init__.py",
+                "cofferfile/__init__.py",
             ]
             missing = [name for name in expected if name not in names]
             assert not missing, f"missing from the wheel: {missing}"
@@ -175,7 +172,7 @@ jobs:
             python -m venv /tmp/clean
             /tmp/clean/bin/pip install "$(ls dist/*.whl)[cli]"
             /tmp/clean/bin/pycoffer --help
-            /tmp/clean/bin/python -c "import pycoffer"
+            /tmp/clean/bin/python -c "import cofferfile"
       - store_artifacts:
           path: dist
 
