@@ -507,7 +507,8 @@ class EncryptFile(BaseStream):
             crpt = self._imp_metadata.entry_points(group='cofferfile.cryptor', name=name)
             if len(crpt) != 1:
                 raise IndexError(f"Problem loading {name} : found {len(crpt)} matches")
-            return tuple(crpt)[0].load()
+            return next(iter(crpt)).load()
+            # ~ return tuple(crpt)[0].load()
 
     def _init_write(self, filename):
         self.name = filename
