@@ -1,4 +1,3 @@
-# *-* encoding: utf-8 *-*
 """ Decorators
 
 From pyramid : https://github.com/Pylons/pyramid/blob/main/src/pyramid/decorator.py

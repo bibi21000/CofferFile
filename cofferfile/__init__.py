@@ -1,4 +1,3 @@
-# -*- encoding: utf-8 -*-
 """
 
 .. include:: ../README.md
@@ -8,12 +7,12 @@
 __author__ = 'bibi21000 aka Sébastien GALLET'
 __email__ = 'bibi21000@gmail.com'
 
-import os
-import sys
 import struct
 import builtins
 import io
 import logging
+import os
+import sys
 
 from cofferfile.decorator import reify
 

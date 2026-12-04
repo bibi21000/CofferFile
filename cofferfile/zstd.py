@@ -1,4 +1,3 @@
-# *-* encoding: utf-8 *-*
 """Tools for zstd
 
 """
@@ -6,7 +5,7 @@ __author__ = 'bibi21000 aka Sébastien GALLET'
 __email__ = 'bibi21000@gmail.com'
 
 import tarfile
-from pyzstd import ZstdFile, CParameter, DParameter # noqa E401
+from pyzstd import CParameter, DParameter, ZstdFile # noqa E401
 
 class ZstdTarFile(tarfile.TarFile):
     def __init__(self, name, mode='r', fileobj=None, level_or_option=None, zstd_dict=None, **kwargs):
