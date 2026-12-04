@@ -49,8 +49,14 @@ commands:
             - pip-v1-{{ arch }}-{{ checksum "/tmp/python-version" }}-
       - run:
           name: Install the project with the extras << parameters.extras >>
-          command: pip install --upgrade pip && pip install -e ".[<< parameters.extras >>]"
-      - save_cache:
+          command: |
+            pip install --upgrade pip && pip install -e ".[<< parameters.extras >>]"
+            pip install fernetfile@git+https://github.com/bibi21000/FernetFile
+            pip install naclfile@git+https://github.com/bibi21000/NaclFile
+            pip install aesfile@git+https://github.com/bibi21000/AesFile
+            #~ pip install tinkfile@git+https://github.com/bibi21000/TinkFile
+            pip install pycoffer@git+https://github.com/bibi21000/PyCoffer
+    - save_cache:
           key: pip-v1-{{ arch }}-{{ checksum "/tmp/python-version" }}-{{ checksum "pyproject.toml" }}
           paths:
             - ~/.cache/pip
