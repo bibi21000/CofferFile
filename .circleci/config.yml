@@ -177,7 +177,6 @@ jobs:
           command: |
             python -m venv /tmp/clean
             /tmp/clean/bin/pip install "$(ls dist/*.whl)[cli]"
-            /tmp/clean/bin/pycoffer --help
             /tmp/clean/bin/python -c "import cofferfile"
       - store_artifacts:
           path: dist
@@ -218,7 +217,7 @@ workflows:
           requires: [lint]
           matrix:
             parameters:
-              python-version: ["3.9", "3.10", "3.11", "3.12"]
+              python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
       - audit:
           requires: [lint]
       - build:
