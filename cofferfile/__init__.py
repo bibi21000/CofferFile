@@ -248,14 +248,12 @@ class Cryptor:
         self.pos = 0
         log.debug("Cryptor initialized")
 
-    @classmethod
     @reify
     def _imp_hashlib(cls):
         """Lazy loader for hashlib"""
         import importlib
         return importlib.import_module('hashlib')
 
-    @classmethod
     @reify
     def _imp_secrets(cls):
         """Lazy loader for secrets
@@ -488,7 +486,6 @@ class EncryptFile(BaseStream):
         s = repr(self.myfileobj)
         return '<EncryptFile ' + s[1:-1] + ' ' + hex(id(self)) + '>'
 
-    @classmethod
     @reify
     def _imp_metadata(cls):
         """Lazy loader for metadata"""
