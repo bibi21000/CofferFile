@@ -1,3 +1,4 @@
+# *-* encoding: utf-8 *-*
 """ Decorators
 
 From pyramid : https://github.com/Pylons/pyramid/blob/main/src/pyramid/decorator.py
@@ -39,24 +40,21 @@ class reify:
     """
 
     def __init__(self, wrapped):
-        # Unwrap classmethod si nécessaire (pour supporter @classmethod @reify_classmethod)
-        if isinstance(wrapped, classmethod):
-            wrapped = wrapped.__func__
+        """
+        """
         self.wrapped = wrapped
         self.__name__ = wrapped.__name__
         self.__doc__ = wrapped.__doc__
 
-    def __set_name__(self, owner, name):
-        self.__name__ = name
-
     def __get__(self, inst, objtype=None):
-        # Fonctionne aussi bien depuis la classe que depuis une instance
-        cls = objtype if objtype is not None else type(inst)
-        try:
-            val = self.wrapped(cls)
-        except Exception:
-            log.exception("Exception while reifying %s" % cls)
-            raise
-        # Stocke sur la classe pour que toutes les instances en bénéficient
-        setattr(cls, self.__name__, val)
+        """
+        """
+        if inst is None:
+            return self
+        val = self.wrapped(inst)
+        # reify is a non-data-descriptor which is leveraging the fact
+        # that it is not invoked if the equivalent attribute is defined in the
+        # object's dict, so the setattr here effectively hides this descriptor
+        # from subsequent lookups
+        setattr(inst, self.wrapped.__name__, val)
         return val
