@@ -7,16 +7,16 @@
 __author__ = 'bibi21000 aka Sébastien GALLET'
 __email__ = 'bibi21000@gmail.com'
 
-import struct
 import builtins
 import io
 import logging
 import os
+import struct
 import sys
 
 from cofferfile.decorator import reify
 
-__all__ = ["EncryptFile", "Cryptor", "_open_t", "_open_cls"]
+__all__ = ["Cryptor", "EncryptFile", "_open_cls", "_open_t"]
 
 READ = 'rb'
 WRITE = 'wb'
@@ -81,7 +81,7 @@ class DecryptReader(io.BufferedIOBase):
 
     def __init__(self, fp, decrypt_factory, buffer_size=BUFFER_SIZE,
             trailing_error=(), **decrypt_args):
-        """"""
+
         self._fp = fp
         self.buffer_size = buffer_size
         self._eof = False
@@ -105,20 +105,20 @@ class DecryptReader(io.BufferedIOBase):
         # ~ self._old_data = None
 
     def close(self):
-        """"""
+        """Close reader"""
         self._decryptor = None
         return super().close()
 
     def seekable(self):
-        """"""
+        """Is reader seekable"""
         return self._fp.seekable()
 
     def readable(self):
-        """"""
+        """Is reader readable"""
         return self._fp.readable()
 
     def readinto(self, b):
-        """"""
+        """Get readinto"""
         # ~ print(type(b))
         with memoryview(b) as view, view.cast("B") as byte_view:
             data = self.read(len(byte_view))
@@ -132,7 +132,7 @@ class DecryptReader(io.BufferedIOBase):
         return len(data)
 
     def read(self, size=-1):
-        """"""
+        """Read"""
         if size < 0:
             return self.readall()
         if not size or self._eof:
@@ -181,7 +181,7 @@ class DecryptReader(io.BufferedIOBase):
         return data
 
     def readall(self):
-        """"""
+        """Read all"""
         chunks = []
         # sys.maxsize means the max length of output buffer is unlimited,
         # so that the whole input buffer can be decrypted within one
@@ -193,14 +193,14 @@ class DecryptReader(io.BufferedIOBase):
 
     # Rewind the file to the beginning of the data stream.
     def rewind(self):
-        """"""
+        """Rewind"""
         self._fp.seek(0)
         self._eof = False
         self._pos = 0
         self._decryptor = self._decrypt_factory(**self._decrypt_args)
 
     def seek(self, offset, whence=io.SEEK_SET):
-        """"""
+        """Seek"""
         # Recalculate offset as an absolute file position.
         if whence == io.SEEK_SET:
             pass
@@ -238,7 +238,7 @@ class DecryptReader(io.BufferedIOBase):
 class Cryptor():
 
     def __init__(self, chunk_size=CHUNK_SIZE):
-        """"""
+
         self.chunk_size = chunk_size
         self._marks = 0
         self.eof = False
