@@ -213,7 +213,7 @@ class DecryptReader(io.BufferedIOBase):
                     pass
             offset = self._size + offset
         else:
-            raise ValueError("Invalid value for whence: {}".format(whence))
+            raise ValueError(f"Invalid value for whence: {whence}")
 
         # Make it so that offset is the number of bytes to skip forward.
         if offset < self._pos:
@@ -235,7 +235,7 @@ class DecryptReader(io.BufferedIOBase):
         return self._pos
 
 
-class Cryptor():
+class Cryptor:
 
     def __init__(self, chunk_size=CHUNK_SIZE):
 
@@ -302,7 +302,7 @@ class Cryptor():
         return size
 
     def crypt(self, data):
-        """"""
+        """Crypt data"""
         ret = b''
         beg = 0
         while True:
@@ -322,15 +322,14 @@ class Cryptor():
         return ret
 
     def flush(self):
-        """"""
+        """Flush"""
         return b''
 
     def _decrypt(self, chunk):
-        """"""
         return chunk
 
     def decrypt(self, data, size=-1):
-        """"""
+        """Decrypt data"""
         beg = 0
         ret = b""
         size_data = None
@@ -377,19 +376,19 @@ class Cryptor():
 class _WriteBufferStream(io.RawIOBase):
     """Minimal object to pass WriteBuffer flushes into CofferFile"""
     def __init__(self, fernet_file):
-        """"""
+
         self.fernet_file = fernet_file
 
     def write(self, data):
-        """"""
+        """Write data"""
         return self.fernet_file._write_raw(data)
 
     def seekable(self):
-        """"""
+        """Is seekable"""
         return False
 
     def writable(self):
-        """"""
+        """Is writable"""
         return True
 
 
@@ -442,7 +441,7 @@ class EncryptFile(BaseStream):
         if self.chunk_size != CHUNK_SIZE and write_buffer_size == WRITE_BUFFER_SIZE:
             write_buffer_size = 5 * (self.chunk_size + META_SIZE)
         if mode and ('t' in mode or 'U' in mode):
-            raise ValueError("Invalid mode: {!r}".format(mode))
+            raise ValueError(f"Invalid mode: {mode!r}")
         if mode and 'b' not in mode:
             mode += 'b'
         if filename is None:
@@ -452,7 +451,7 @@ class EncryptFile(BaseStream):
         else:
             filename = os.fspath(filename)
         if fileobj is None:
-            fileobj = self.myfileobj = builtins.open(filename, mode or 'rb')
+            fileobj = self.myfileobj = builtins.open(filename, mode or 'rb') # noqa SIM115
         else:
             self.myfileobj = fileobj
         if mode is None:
@@ -475,7 +474,7 @@ class EncryptFile(BaseStream):
                                              buffer_size=self._buffer_size)
 
         else:
-            raise ValueError("Invalid mode: {!r}".format(mode))
+            raise ValueError(f"Invalid mode: {mode!r}")
 
         self.fileobj = fileobj
         # ~ log.debug("Init CofferFile")
@@ -486,7 +485,6 @@ class EncryptFile(BaseStream):
         # ~ return self._buffer.raw._last_mtime
 
     def __repr__(self):
-        """"""
         s = repr(self.myfileobj)
         return '<EncryptFile ' + s[1:-1] + ' ' + hex(id(self)) + '>'
 
@@ -502,13 +500,13 @@ class EncryptFile(BaseStream):
 
     @classmethod
     def cryptor_factory(self, name=None):
-        """"""
+        """Get cryptor from name"""
         if name is None:
             return self._imp_metadata.entry_points(group='cofferfile.cryptor')
         else:
             crpt = self._imp_metadata.entry_points(group='cofferfile.cryptor', name=name)
             if len(crpt) != 1:
-                raise IndexError("Problem loading %s : found %s matches"%(name, len(crpt)))
+                raise IndexError(f"Problem loading {name} : found {len(crpt)} matches")
             return tuple(crpt)[0].load()
 
     def _init_write(self, filename):
@@ -725,7 +723,7 @@ def _open_t(filename, mode="rb",
     """
     if "t" in mode:
         if "b" in mode:
-            raise ValueError("Invalid mode: %r" % (mode,))
+            raise ValueError(f"Invalid mode: {mode!r}")
     else:
         if encoding is not None:
             raise ValueError("Argument 'encoding' not supported in binary mode")
@@ -771,7 +769,7 @@ def _open_cls(filename, mode="r",
     """
     if "t" in mode:
         if "b" in mode:
-            raise ValueError("Invalid mode: %r" % (mode,))
+            raise ValueError(f"Invalid mode: {mode!r}")
     else:
         if encoding is not None:
             raise ValueError("Argument 'encoding' not supported in binary mode")
