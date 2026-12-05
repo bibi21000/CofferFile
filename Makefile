@@ -11,20 +11,20 @@ VERSION := $(shell grep -m 1 version pyproject.toml | tr -s ' ' | tr -d '"' | tr
 venv:
 	${PYTHON} -m venv venv
 	./venv/bin/pip install -e .
-	./venv/bin/pip install .[test]
-	./venv/bin/pip install .[build]
-	./venv/bin/pip install .[doc]
+	./venv/bin/pip install -e .[test]
+	./venv/bin/pip install -e .[build]
+	./venv/bin/pip install -e .[doc]
 #~ 	./venv/bin/pip install .[zstd]
 #~ 	./venv/bin/pip install .[store]
 #~ 	./venv/bin/pip install .[fernet]
 #~ 	./venv/bin/pip install .[pynacl]
 #~ 	./venv/bin/pip install .[aes]
 #~ 	./venv/bin/pip install .[cli]
-	./venv/bin/pip install ../FernetFile -e .
-	./venv/bin/pip install ../NaclFile -e .
-	./venv/bin/pip install ../AesFile -e .
-	./venv/bin/pip install ../TinkFile -e .
-	./venv/bin/pip install ../PyCoffer -e .
+	./venv/bin/pip install -e ../FernetFile
+	./venv/bin/pip install -e ../NaclFile
+	./venv/bin/pip install -e ../AesFile
+	./venv/bin/pip install -e ../TinkFile
+	./venv/bin/pip install -e ../PyCoffer
 
 build:
 	rm -rf dist

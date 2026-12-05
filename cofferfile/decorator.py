@@ -7,7 +7,9 @@ __author__ = 'bibi21000 aka Sébastien GALLET'
 __email__ = 'bibi21000@gmail.com'
 
 class reify:
-    """Use as a class method decorator.  It operates almost exactly like the
+    """
+    DEPRECATED
+    Use as a class method decorator.  It operates almost exactly like the
     Python ``@property`` decorator, but it puts the result of the method it
     decorates into the instance dict after the first call, effectively
     replacing the function it decorates with an instance variable.  It is, in
@@ -52,4 +54,38 @@ class reify:
         # object's dict, so the setattr here effectively hides this descriptor
         # from subsequent lookups
         setattr(inst, self.wrapped.__name__, val)
+        return val
+
+
+class reify_class:
+    """Variant for class methods.
+
+    .. doctest::
+        >>> from cofferfile.decorator import reify_class
+        >>> class Foo:
+        ...     @reify_reify_class
+        ...     def jammy(cls):
+        ...         print('jammy called')
+        ...         return 1
+        >>> Foo.jammy
+        jammy called
+        1
+        >>> Foo.jammy
+        1
+        >>> # jammy func not called the second time
+    """
+    def __init__(self, wrapped):
+        if isinstance(wrapped, classmethod):
+            wrapped = wrapped.__func__
+        self.wrapped = wrapped
+        self.__name__ = wrapped.__name__
+        self.__doc__ = wrapped.__doc__
+
+    def __set_name__(self, owner, name):
+        self.__name__ = name
+
+    def __get__(self, inst, objtype=None):
+        cls = objtype if objtype is not None else type(inst)
+        val = self.wrapped(cls)
+        setattr(cls, self.__name__, val)
         return val
