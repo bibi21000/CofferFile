@@ -85,7 +85,11 @@ class reify_class:
         self.__name__ = name
 
     def __get__(self, inst, objtype=None):
-        cls = objtype if objtype is not None else type(inst)
+        if objtype is None:
+            # Python 3.9 : @classmethod chaining calls __get__(cls, None),
+            # inst is then already the class
+            objtype = inst if isinstance(inst, type) else type(inst)
+        cls = objtype
         val = self.wrapped(cls)
         setattr(cls, self.__name__, val)
         return val
