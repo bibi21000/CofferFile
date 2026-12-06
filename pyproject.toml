@@ -71,7 +71,7 @@ allow-direct-references = true
 
 [tool.pytest.ini_options]
 # addopts = "--cov=cofferfile --cov-report xml --junitxml=junit.xml"
-addopts = "--cov=cofferfile --durations=0 --capture=sys --cov-report html --junitxml=junit.xml"
+addopts = "--cov=cofferfile --durations=0 --capture=sys --cov-report html --junitxml=junit.xml --dist loadgroup"
 
 [tool.coverage.run]
 source = ['cofferfile']
