@@ -53,13 +53,20 @@ def identity_factory(monkeypatch):
 # --------------------------------------------------------------------------
 
 def test_reify_class_access():
+    calls = []
+
     class Foo:
         @reify
-        def bar(self):
+        def bar(cls):
+            calls.append(cls)
             return 1
 
-    assert isinstance(Foo.bar, reify)
+    # reify here is a class-level lazy loader: it calls the wrapped function
+    # with the class, and caches the result on the class.
+    assert Foo.bar == 1
     assert Foo().bar == 1
+    assert calls == [Foo]  # computed once, then cached on the class
+    assert Foo.__dict__['bar'] == 1
 
 
 # --------------------------------------------------------------------------
