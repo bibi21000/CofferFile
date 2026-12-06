@@ -656,41 +656,55 @@ def test_cryptor_lazy_loaders(fresh_cofferfile):
     assert fresh_cryptor._imp_secrets is secrets
 
 
+# Only one test uses the default (strong, 256 MiB) cost : the others use the
+# frozen profile 1 (16 MiB), so that many parallel workers do not exhaust the
+# memory of a CI runner.
+LIGHT = dict(profile=1)
+
+
 def test_cryptor_derive(fresh_cofferfile):
     import hashlib
     fresh_cryptor = fresh_cofferfile['Cryptor']
 
     # Random salt
-    salt, key = fresh_cryptor.derive(b'password')
+    salt, key = fresh_cryptor.derive(b'password', **LIGHT)
     assert len(salt) == 32
     assert len(key) == 32
-    assert fresh_cryptor.derive(b'password')[0] != salt
+    assert fresh_cryptor.derive(b'password', **LIGHT)[0] != salt
 
     # Given salt : deterministic and equal to hashlib.scrypt
     salt = b'0' * 32
-    _, key1 = fresh_cryptor.derive(b'password', salt=salt)
-    _, key2 = fresh_cryptor.derive(b'password', salt=salt)
+    _, key1 = fresh_cryptor.derive(b'password', salt=salt, **LIGHT)
+    _, key2 = fresh_cryptor.derive(b'password', salt=salt, **LIGHT)
     assert key1 == key2
     # Profile 1 is the frozen original profile (N=2**14)
-    _, legacy = fresh_cryptor.derive(b'password', salt=salt, profile=1)
-    assert legacy == hashlib.scrypt(b'password', salt=salt, n=2 ** 14, r=8,
+    assert key1 == hashlib.scrypt(b'password', salt=salt, n=2 ** 14, r=8,
         p=1, dklen=32, maxmem=0)
-    # The default profile is stronger, and its parameters are the documented
-    # ones
-    assert key1 != legacy
-    assert key1 == hashlib.scrypt(b'password', salt=salt, n=2 ** 18, r=8,
-        p=1, dklen=32, maxmem=2 ** 28 + 2 ** 20)
 
     # str passwords are encoded
-    ret_salt, key3 = fresh_cryptor.derive('password', salt=salt)
+    ret_salt, key3 = fresh_cryptor.derive('password', salt=salt, **LIGHT)
     assert ret_salt == salt
     assert key3 == key1
 
     # Parameters are taken into account
-    _, key4 = fresh_cryptor.derive(b'password', salt=salt, key_len=16)
+    _, key4 = fresh_cryptor.derive(b'password', salt=salt, key_len=16,
+        **LIGHT)
     assert len(key4) == 16
-    _, key5 = fresh_cryptor.derive(b'other', salt=salt)
+    _, key5 = fresh_cryptor.derive(b'other', salt=salt, **LIGHT)
     assert key5 != key1
+
+
+@pytest.mark.xdist_group('heavy-kdf')
+def test_cryptor_derive_default_profile(fresh_cofferfile):
+    """The default profile is stronger than profile 1 (N=2**18, 256 MiB)"""
+    import hashlib
+    fresh_cryptor = fresh_cofferfile['Cryptor']
+    salt = b'0' * 32
+    _, default = fresh_cryptor.derive(b'password', salt=salt)
+    _, legacy = fresh_cryptor.derive(b'password', salt=salt, profile=1)
+    assert default != legacy
+    assert default == hashlib.scrypt(b'password', salt=salt, n=2 ** 18, r=8,
+        p=1, dklen=32, maxmem=2 ** 28 + 2 ** 20)
 
 
 def test_derive_on_cryptor_class():
