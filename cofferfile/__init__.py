@@ -14,7 +14,7 @@ import os
 import struct
 import sys
 
-from cofferfile.decorator import reify_class
+from cofferfile.decorator import reify
 
 __all__ = ["Cryptor", "EncryptFile", "_open_cls", "_open_t"]
 
@@ -248,13 +248,13 @@ class Cryptor:
         self.pos = 0
         log.debug("Cryptor initialized")
 
-    @reify_class
+    @reify
     def _imp_hashlib(cls):
         """Lazy loader for hashlib"""
         import importlib
         return importlib.import_module('hashlib')
 
-    @reify_class
+    @reify
     def _imp_secrets(cls):
         """Lazy loader for secrets
         """
@@ -486,7 +486,7 @@ class EncryptFile(BaseStream):
         s = repr(self.myfileobj)
         return '<EncryptFile ' + s[1:-1] + ' ' + hex(id(self)) + '>'
 
-    @reify_class
+    @reify
     def _imp_metadata(cls):
         """Lazy loader for metadata"""
         import importlib
