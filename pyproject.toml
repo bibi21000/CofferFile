@@ -42,7 +42,9 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest", "coverage[toml]", "pytest-cov", "pytest-xdist", 'pytest-mock', "pytest-random-order", "ruff", "bandit"]
+test = ["pytest", "coverage[toml]", "pytest-cov", "pytest-xdist",
+    'pytest-mock', "pytest-random-order", "ruff", "bandit",
+    "importlib_metadata>=3.6; python_version < '3.10'"]
 build = ["build", 'twine']
 store = ["pyzstd", "filelock"]
 cli = ["pyzstd", "filelock", "click"]
