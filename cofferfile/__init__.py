@@ -298,8 +298,8 @@ class Cryptor:
 
     KDF_PROFILES = KdfProfiles({
         # Frozen: never edit a profile, add a new one.
-        1: dict(key_len=32, N=2 ** 14, r=8, p=1, salt_len=32),
-        2: dict(key_len=32, N=2 ** 18, r=8, p=1, salt_len=32),
+        1: {'key_len': 32, 'N': 2 ** 14, 'r': 8, 'p': 1, 'salt_len': 32},
+        2: {'key_len': 32, 'N': 2 ** 18, 'r': 8, 'p': 1, 'salt_len': 32},
     }, default=2)
     """Versioned parameters of :meth:`derive`."""
 
@@ -940,7 +940,7 @@ def read_format_info(file):
     """
     opened = None
     if isinstance(file, (str, bytes, os.PathLike)):
-        fp = opened = builtins.open(file, 'rb')
+        fp = opened = builtins.open(file, 'rb') # noqua SIM115
     else:
         fp = file
     try:
