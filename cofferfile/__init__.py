@@ -940,7 +940,7 @@ def read_format_info(file):
     """
     opened = None
     if isinstance(file, (str, bytes, os.PathLike)):
-        fp = opened = builtins.open(file, 'rb') # noqua SIM115
+        fp = opened = builtins.open(file, 'rb') # noqa SIM115
     else:
         fp = file
     try:
