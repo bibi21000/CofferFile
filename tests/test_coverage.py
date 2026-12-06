@@ -18,6 +18,13 @@ from cofferfile import (
 from cofferfile.decorator import reify
 
 
+class KeepBytesIO(io.BytesIO):
+    """BytesIO surviving the close() of the encrypted file"""
+
+    def close(self):
+        pass
+
+
 class DummyFile(EncryptFile):
     """EncryptFile using the identity Cryptor"""
 
@@ -38,7 +45,8 @@ class ClsFile(DummyFile):
 
 def encrypted(data, chunk_size=cofferfile.CHUNK_SIZE):
     """Return data as written by DummyFile"""
-    return Cryptor(chunk_size=chunk_size).crypt(data)
+    cryptor = Cryptor(chunk_size=chunk_size)
+    return cryptor.crypt(data) + cryptor.finish(new_file=not data)
 
 
 @pytest.fixture
@@ -97,19 +105,36 @@ def test_cryptor_meta():
     cryptor = Cryptor()
     meta = cryptor.encode_meta(42)
     assert len(meta) == META_SIZE
-    assert cryptor.decode_meta(meta) == 42
-    assert cryptor.decode_meta(b'') == -1
-    assert cryptor.decode_meta(meta[:META_SIZE - 1]) == -2
+    # (size, chunk format version, cipher suite version)
+    assert cryptor.decode_meta(meta) == (
+        42, cofferfile.CURRENT_FORMAT_VERSION, Cryptor.SUITE_VERSION)
+    assert cryptor.decode_meta(b'') == (-1, 0, 0)
+    assert cryptor.decode_meta(meta[:META_SIZE - 1]) == (-2, 0, 0)
+    legacy = Cryptor(format_version=0)
+    assert legacy.decode_meta(legacy.encode_meta(42)) == (42, 0, 0)
 
 
 def test_cryptor_crypt_exact_chunks():
     cryptor = Cryptor(chunk_size=8)
     data = b'a' * 16
     out = cryptor.crypt(data)
-    assert len(out) == 2 * (8 + META_SIZE)
-    assert Cryptor().decrypt(out) == data
+    # Each payload carries the authenticated inner header (same size for all)
+    size = cryptor.decode_meta(out)[0]
+    assert size > 8
+    assert len(out) == 2 * (size + META_SIZE)
     assert cryptor.crypt(b'') == b''
     assert cryptor.flush() == b''
+    # The stream is complete once the end-of-stream chunk is written
+    out += cryptor.finish()
+    reader = Cryptor()
+    assert reader.decrypt(out) == data
+    reader.check_complete()
+    # Legacy format : no inner header, no end chunk
+    legacy = Cryptor(chunk_size=8, format_version=0)
+    out = legacy.crypt(data)
+    assert len(out) == 2 * (8 + META_SIZE)
+    assert legacy.finish() == b''
+    assert Cryptor().decrypt(out) == data
 
 
 def test_cryptor_decrypt_partial_meta():
@@ -209,7 +234,7 @@ def test_decryptreader_truncated_stream():
 
 
 class _Decryptor:
-    """Fake decryptor : ends its stream after the first block"""
+    """Fake decryptor : reaches a chunk boundary (eof) after each block"""
     instances = []
 
     def __init__(self, fail=False, **kwargs):
@@ -217,6 +242,7 @@ class _Decryptor:
         self.eof = False
         self.needs_input = True
         self.unused_data = None
+        self.checked = 0
         _Decryptor.instances.append(self)
 
     def decrypt(self, data, size=-1):
@@ -225,16 +251,22 @@ class _Decryptor:
         self.eof = True
         return data
 
+    def check_complete(self):
+        self.checked += 1
+
 
 def test_decryptreader_multiple_streams():
     _Decryptor.instances = []
     reader = DecryptReader(io.BytesIO(b'abcdef'), _Decryptor,
         buffer_size=3, trailing_error=OSError)
     assert reader.read(10) == b'abc'
-    # Next stream starts with a new decryptor
+    # The same decryptor goes on : it holds the state of the stream (which
+    # chunk is expected), a new one would forget it
     assert reader.read(10) == b'def'
-    assert len(_Decryptor.instances) == 2
+    assert len(_Decryptor.instances) == 1
     assert reader.read(10) == b''
+    # At the real end of the file the last stream must be complete
+    assert _Decryptor.instances[0].checked == 1
 
 
 def test_decryptreader_trailing_error():
@@ -247,7 +279,9 @@ def test_decryptreader_trailing_error():
     reader = DecryptReader(io.BytesIO(b'abcdef'), factory,
         buffer_size=3, trailing_error=OSError)
     assert reader.read(10) == b'abc'
-    # Second stream is invalid : ignored
+    # Trailing data that raises trailing_error is ignored
+    state['n'] = 2
+    reader._decryptor.fail = True
     assert reader.read(10) == b''
     assert reader._eof is True
 
@@ -469,10 +503,10 @@ def test_open_t_binary(random_path, identity_factory):
     with _open_t(path, 'rb') as efile:
         assert efile.read() == data
 
-    fobj = io.BytesIO()
+    fobj = KeepBytesIO()
     efile = _open_t(fobj, 'wb')
     efile.write(data)
-    efile.flush()
+    efile.close()
     fobj.seek(0)
     with _open_t(fobj, 'rb') as efile:
         assert efile.read() == data
@@ -521,10 +555,10 @@ def test_open_cls_binary(random_path):
     with _open_cls(path, 'rb', coffer_cls=ClsFile) as efile:
         assert efile.read() == data
 
-    fobj = io.BytesIO()
+    fobj = KeepBytesIO()
     efile = _open_cls(fobj, 'wb', coffer_cls=ClsFile)
     efile.write(data)
-    efile.flush()
+    efile.close()
     fobj.seek(0)
     with _open_cls(fobj, 'rb', coffer_cls=ClsFile) as efile:
         assert efile.read() == data
@@ -637,8 +671,15 @@ def test_cryptor_derive(fresh_cofferfile):
     _, key1 = fresh_cryptor.derive(b'password', salt=salt)
     _, key2 = fresh_cryptor.derive(b'password', salt=salt)
     assert key1 == key2
-    assert key1 == hashlib.scrypt(b'password', salt=salt, n=2 ** 14, r=8,
+    # Profile 1 is the frozen original profile (N=2**14)
+    _, legacy = fresh_cryptor.derive(b'password', salt=salt, profile=1)
+    assert legacy == hashlib.scrypt(b'password', salt=salt, n=2 ** 14, r=8,
         p=1, dklen=32, maxmem=0)
+    # The default profile is stronger, and its parameters are the documented
+    # ones
+    assert key1 != legacy
+    assert key1 == hashlib.scrypt(b'password', salt=salt, n=2 ** 18, r=8,
+        p=1, dklen=32, maxmem=2 ** 28 + 2 ** 20)
 
     # str passwords are encoded
     ret_salt, key3 = fresh_cryptor.derive('password', salt=salt)
@@ -666,11 +707,11 @@ def test_encryptfile_custom_chunk_size_roundtrip():
     chunk_size = 1024
     data = os.urandom(chunk_size * 3 + 17)
 
-    fobj = io.BytesIO()
+    fobj = KeepBytesIO()
     efile = DummyFile(fileobj=fobj, mode='wb', chunk_size=chunk_size)
     assert efile.chunk_size == chunk_size
     efile.write(data)
-    efile.flush()
+    efile.close()
 
     fobj.seek(0)
     with DummyFile(fileobj=fobj, mode='rb', chunk_size=chunk_size) as efile:
@@ -678,12 +719,13 @@ def test_encryptfile_custom_chunk_size_roundtrip():
 
 
 def test_encryptfile_custom_chunk_size_keeps_explicit_buffer():
-    fobj = io.BytesIO()
+    fobj = KeepBytesIO()
     efile = DummyFile(fileobj=fobj, mode='wb', chunk_size=1024,
         write_buffer_size=4096)
     efile.write(b'abc')
     efile.flush()
     assert fobj.getvalue()
+    efile.close()
 
 
 def test_encryptfile_cryptor_factory_named(monkeypatch):

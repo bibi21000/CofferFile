@@ -2,7 +2,7 @@
 """Robustness tests for cofferfile
 
 Round trips on boundary sizes, fragmented input, truncated and corrupted
-streams, file modes, on-disk format stability and known defects (strict xfail).
+streams, file modes, on-disk format stability and former known defects.
 
 All tests use the identity Cryptor : they check the container logic
 (chunking, metadata, buffering), not a particular cipher.
@@ -30,15 +30,25 @@ class Plain(EncryptFile):
         return Cryptor
 
 
-def encode(data, chunk_size=CHUNK_SIZE, write_buffer_size=None):
-    """Return data as stored by Plain"""
+class KeepBytesIO(io.BytesIO):
+    """BytesIO surviving the close() of the encrypted file"""
+
+    def close(self):
+        pass
+
+
+def encode(data, chunk_size=CHUNK_SIZE, write_buffer_size=None,
+        format_version=None):
+    """Return data as stored by Plain (complete stream, end chunk included)"""
     kwargs = {}
     if write_buffer_size is not None:
         kwargs['write_buffer_size'] = write_buffer_size
-    fobj = io.BytesIO()
+    if format_version is not None:
+        kwargs['format_version'] = format_version
+    fobj = KeepBytesIO()
     efile = Plain(fileobj=fobj, mode='wb', chunk_size=chunk_size, **kwargs)
     efile.write(data)
-    efile.flush()
+    efile.close()
     return fobj.getvalue()
 
 
@@ -102,26 +112,48 @@ def test_format_constants():
 
 
 def test_format_golden_meta():
+    # Header: size, chunk format version, cipher suite version, 5 reserved words
     meta = Cryptor().encode_meta(5)
-    assert meta == b'\x05\x00\x00\x00' + b'\x00' * 28
+    assert meta == (b'\x05\x00\x00\x00' + b'\x01\x00\x00\x00'
+        + b'\x00' * 24)
     assert len(meta) == META_SIZE
+    # Legacy format (version 0) : the version word is 0
+    legacy = Cryptor(format_version=0).encode_meta(5)
+    assert legacy == b'\x05\x00\x00\x00' + b'\x00' * 28
     # Little endian, unsigned 32 bits
     assert Cryptor().encode_meta(0x01020304)[:4] == b'\x04\x03\x02\x01'
     assert Cryptor().encode_meta(0xFFFFFFFF)[:4] == b'\xff\xff\xff\xff'
 
 
-def test_format_golden_stream():
-    assert encode(b'abc') == b'\x03\x00\x00\x00' + b'\x00' * 28 + b'abc'
+def test_format_golden_stream_legacy():
+    """format_version=0 writes what the original release wrote
+    (no end-of-stream chunk)"""
+    assert encode(b'abc', format_version=0) == (
+        b'\x03\x00\x00\x00' + b'\x00' * 28 + b'abc')
     # Two chunks of 4 and 1 bytes
     expected = (b'\x04\x00\x00\x00' + b'\x00' * 28 + b'abcd'
         + b'\x01\x00\x00\x00' + b'\x00' * 28 + b'e')
-    assert encode(b'abcde', chunk_size=4) == expected
+    assert encode(b'abcde', chunk_size=4, format_version=0) == expected
     assert decode(expected, chunk_size=4) == b'abcde'
 
 
+def test_format_golden_stream_current(monkeypatch):
+    """Current format : authenticated inner header (version, stream id,
+    counter, flags) in front of each payload, then an empty FINAL chunk"""
+    monkeypatch.setattr(cofferfile.formats.os, 'urandom',
+        lambda n: b'\xaa' * n)
+    inner = struct.Struct('<B16sQB')
+    head = struct.pack('<8I', inner.size + 3, 1, 0, 0, 0, 0, 0, 0)
+    end_head = struct.pack('<8I', inner.size, 1, 0, 0, 0, 0, 0, 0)
+    expected = (head + inner.pack(1, b'\xaa' * 16, 0, 0) + b'abc'
+        + end_head + inner.pack(1, b'\xaa' * 16, 1, 1))
+    assert encode(b'abc') == expected
+    assert decode(expected) == b'abc'
+
+
 def test_decode_meta_ignores_reserved_bytes():
-    meta = struct.pack('<I', 9) + b'\xff' * (META_SIZE - 4)
-    assert Cryptor().decode_meta(meta) == 9
+    meta = (struct.pack('<III', 9, 1, 0) + b'\xff' * (META_SIZE - 12))
+    assert Cryptor().decode_meta(meta) == (9, 1, 0)
 
 
 # --------------------------------------------------------------------------
@@ -155,7 +187,7 @@ def test_roundtrip_large():
 
 def test_roundtrip_many_random_writes():
     rnd = random.Random(1234)
-    fobj = io.BytesIO()
+    fobj = KeepBytesIO()
     efile = Plain(fileobj=fobj, mode='wb', chunk_size=37,
         write_buffer_size=100)
     expected = bytearray()
@@ -163,7 +195,7 @@ def test_roundtrip_many_random_writes():
         piece = bytes(rnd.getrandbits(8) for _ in range(rnd.randint(0, 200)))
         expected += piece
         assert efile.write(piece) == len(piece)
-    efile.flush()
+    efile.close()
     assert decode(fobj.getvalue(), chunk_size=37) == bytes(expected)
 
 
@@ -177,19 +209,19 @@ def test_roundtrip_chunk_size_does_not_need_to_match_on_read():
 @pytest.mark.parametrize('kind', [bytes, bytearray, memoryview,
     lambda b: array.array('B', b)])
 def test_write_accepts_buffer_objects(kind):
-    fobj = io.BytesIO()
+    fobj = KeepBytesIO()
     efile = Plain(fileobj=fobj, mode='wb')
     efile.write(kind(b'hello world'))
-    efile.flush()
+    efile.close()
     assert decode(fobj.getvalue()) == b'hello world'
 
 
 def test_write_rejects_non_bytes():
-    efile = Plain(fileobj=io.BytesIO(), mode='wb')
-    with pytest.raises(TypeError):
-        efile.write('text')
-    with pytest.raises(TypeError):
-        efile.write(None)
+    with Plain(fileobj=io.BytesIO(), mode='wb') as efile:
+        with pytest.raises(TypeError):
+            efile.write('text')
+        with pytest.raises(TypeError):
+            efile.write(None)
 
 
 # --------------------------------------------------------------------------
@@ -323,12 +355,12 @@ def test_seek_invalid_whence():
 
 
 def test_write_mode_is_not_seekable_nor_rewindable():
-    efile = Plain(fileobj=io.BytesIO(), mode='wb')
-    assert not efile.seekable()
-    with pytest.raises(io.UnsupportedOperation):
-        efile.rewind()
-    with pytest.raises(io.UnsupportedOperation):
-        efile.seek(0, io.SEEK_END)
+    with Plain(fileobj=io.BytesIO(), mode='wb') as efile:
+        assert not efile.seekable()
+        with pytest.raises(io.UnsupportedOperation):
+            efile.rewind()
+        with pytest.raises(io.UnsupportedOperation):
+            efile.seek(0, io.SEEK_END)
 
 
 # --------------------------------------------------------------------------
@@ -337,38 +369,43 @@ def test_write_mode_is_not_seekable_nor_rewindable():
 
 @pytest.mark.parametrize('chunk_size', [1, 7, 100])
 def test_truncated_stream_never_returns_wrong_data(chunk_size):
-    """Cutting the stream anywhere : error, or a clean prefix of the data
+    """Cutting the stream anywhere is an error, even at a chunk boundary
 
-    A cut in the middle of a chunk or of its metadata must be detected.
+    The end-of-stream chunk makes a truncation at a boundary detectable.
     """
     data = os.urandom(min(3 * chunk_size + 3, 300))
     blob = encode(data, chunk_size=chunk_size, write_buffer_size=64)
-    bounds = set(chunk_boundaries(len(data), chunk_size))
+    assert decode(blob, chunk_size=chunk_size) == data
     for cut in range(len(blob)):
-        piece = blob[:cut]
-        if cut in bounds or cut == 0:
-            try:
-                got = decode(piece, chunk_size=chunk_size)
-            except EOFError:
-                # An empty file is not readable (see the xfail below)
-                assert cut == 0
-            else:
-                assert data.startswith(got)
+        with pytest.raises(EOFError):
+            decode(blob[:cut], chunk_size=chunk_size)
+
+
+def test_truncated_legacy_stream_at_a_boundary_is_not_detectable():
+    """Legacy streams have no end marker : a cut at a chunk boundary gives a
+    clean prefix (this is why the current format has one)"""
+    data = os.urandom(30)
+    blob = encode(data, chunk_size=10, write_buffer_size=64,
+        format_version=0)
+    bounds = set(chunk_boundaries(len(data), 10))
+    for cut in range(1, len(blob)):
+        if cut in bounds:
+            assert data.startswith(decode(blob[:cut], chunk_size=10))
         else:
             with pytest.raises(EOFError):
-                decode(piece, chunk_size=chunk_size)
+                decode(blob[:cut], chunk_size=10)
 
 
 def test_huge_declared_size_is_an_error_not_a_crash():
     blob = struct.pack('<I', 0xFFFFFFFF) + b'\x00' * 28 + b'abc'
-    with pytest.raises(EOFError):
+    with pytest.raises(ValueError, match='too large'):
         decode(blob)
 
 
 def test_corrupted_size_in_second_chunk():
     data = os.urandom(300)
     blob = bytearray(encode(data, chunk_size=100, write_buffer_size=64))
-    second = META_SIZE + 100
+    second = META_SIZE + struct.unpack('<I', blob[:4])[0]
     blob[second:second + 4] = struct.pack('<I', 5000)
     with Plain(fileobj=io.BytesIO(bytes(blob)), mode='rb',
             chunk_size=100) as efile:
@@ -464,13 +501,13 @@ def test_read_and_write_in_wrong_mode():
     reader = Plain(fileobj=io.BytesIO(encode(b'abc')), mode='rb')
     with pytest.raises(io.UnsupportedOperation):
         reader.write(b'x')
-    writer = Plain(fileobj=io.BytesIO(), mode='wb')
-    with pytest.raises(io.UnsupportedOperation):
-        writer.read()
-    with pytest.raises(io.UnsupportedOperation):
-        writer.peek(1)
-    with pytest.raises(io.UnsupportedOperation):
-        writer.read1()
+    with Plain(fileobj=io.BytesIO(), mode='wb') as writer:
+        with pytest.raises(io.UnsupportedOperation):
+            writer.read()
+        with pytest.raises(io.UnsupportedOperation):
+            writer.peek(1)
+        with pytest.raises(io.UnsupportedOperation):
+            writer.read1()
 
 
 def test_closed_file_operations():
@@ -544,12 +581,12 @@ def test_close_closes_underlying_file_even_if_flush_fails():
 
 
 def test_tell_in_write_mode():
-    efile = Plain(fileobj=io.BytesIO(), mode='wb')
-    assert efile.tell() == 0
-    efile.write(b'abc')
-    assert efile.tell() == 3
-    efile.write(b'defg')
-    assert efile.tell() == 7
+    with Plain(fileobj=io.BytesIO(), mode='wb') as efile:
+        assert efile.tell() == 0
+        efile.write(b'abc')
+        assert efile.tell() == 3
+        efile.write(b'defg')
+        assert efile.tell() == 7
 
 
 # --------------------------------------------------------------------------
@@ -600,11 +637,19 @@ def test_cryptor_crypt_chunk_layout():
     pos = 0
     sizes = []
     while pos < len(blob):
-        size = cryptor.decode_meta(blob[pos:])
+        size, format_version, suite_version = cryptor.decode_meta(blob[pos:])
+        assert format_version == cofferfile.CURRENT_FORMAT_VERSION
+        assert suite_version == 0
         sizes.append(size)
         pos += META_SIZE + size
-    assert sizes == [4, 4, 2]
     assert pos == len(blob)
+    # 3 chunks : each payload is preceded by the authenticated inner header
+    overhead = sizes[0] - 4
+    assert overhead > 0
+    assert sizes == [4 + overhead, 4 + overhead, 2 + overhead]
+    # The legacy format has no inner header
+    legacy = Cryptor(chunk_size=4, format_version=0).crypt(b'abcdefghij')
+    assert legacy.count(b'abcd') == 1 and len(legacy) == 3 * META_SIZE + 10
 
 
 def test_cryptor_decrypt_one_byte_at_a_time():
@@ -628,31 +673,28 @@ def test_cryptor_instances_are_independent():
 
 
 # --------------------------------------------------------------------------
-# Known defects : strict xfail, they fail loudly once fixed
+# Former defects (strict xfail before the fixes), now regular tests
 # --------------------------------------------------------------------------
 
-@pytest.mark.xfail(strict=True, reason="An empty file is written as 0 bytes "
-    "and can't be read back : EOFError instead of b''")
 def test_empty_file_roundtrip():
-    fobj = io.BytesIO()
+    """Fixed : an empty file now holds an end-of-stream chunk"""
+    fobj = KeepBytesIO()
     efile = Plain(fileobj=fobj, mode='wb')
-    efile.flush()
+    efile.close()
+    assert len(fobj.getvalue()) > 0
     assert decode(fobj.getvalue()) == b''
+    # A real 0 byte file is still refused : it can't be told from a truncation
+    with pytest.raises(EOFError):
+        decode(b'')
 
 
-@pytest.mark.xfail(strict=True, reason="chunk_size=0 silently drops all "
-    "the data (nothing is written)")
 def test_chunk_size_zero_is_rejected():
+    """Fixed : chunk_size=0 used to silently drop all the data"""
     with pytest.raises(ValueError):
-        efile = Plain(fileobj=io.BytesIO(), mode='wb', chunk_size=0)
-        efile.write(b'hello')
-        efile.flush()
+        Plain(fileobj=io.BytesIO(), mode='wb', chunk_size=0)
 
 
-@pytest.mark.xfail(strict=True, reason="a negative chunk_size silently "
-    "corrupts the data (the last bytes are dropped)")
 def test_negative_chunk_size_is_rejected():
+    """Fixed : a negative chunk_size used to silently corrupt the data"""
     with pytest.raises(ValueError):
-        efile = Plain(fileobj=io.BytesIO(), mode='wb', chunk_size=-1)
-        efile.write(b'hello')
-        efile.flush()
+        Plain(fileobj=io.BytesIO(), mode='wb', chunk_size=-1)

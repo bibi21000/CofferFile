@@ -13,10 +13,28 @@ import logging
 import os
 import struct
 import sys
+import tarfile
+from typing import NamedTuple
 
 from cofferfile.decorator import reify
+from cofferfile.errors import (
+    CofferError,
+    IntegrityError,
+    LegacyFormatError,
+    TruncatedError,
+    UnsupportedVersionError,
+)
+from cofferfile.formats import (
+    CURRENT_FORMAT_VERSION,
+    FORMAT_LEGACY,
+    StreamState,
+    get_chunk_format,
+)
+from cofferfile.kdf import KdfProfiles
 
-__all__ = ["Cryptor", "EncryptFile", "_open_cls", "_open_t"]
+__all__ = ["CofferError", "Cryptor", "EncryptFile", "FormatInfo", "IntegrityError",
+    "KdfProfiles", "LegacyFormatError", "TruncatedError", "UnsupportedVersionError",
+    "_open_cls", "_open_t", "read_format_info"]
 
 READ = 'rb'
 WRITE = 'wb'
@@ -24,18 +42,35 @@ APPEND = 'ab'
 EXCLUSIVE = 'xb'
 
 # Changing these constants will break current format !!!
-# what size for meta information ?
-# For example, AES GCM nonce, with a length of 12 bytes
-# and 4 bytes for chunck length
-# 32 bytes seem a reasonable value
+# Header of a chunk : 8 little endian unsigned 32 bits words
+#   0 : size of the encrypted payload
+#   1 : chunk format version (0 : legacy, see cofferfile.formats)
+#   2 : cipher suite version (see Cryptor.SUITE_VERSION)
+#   3-7 : reserved, written as 0
 META_CHUNK = 4
 META_RESERV = 7
 META_SIZE = META_RESERV * META_CHUNK + META_CHUNK
+META_STRUCT = struct.Struct('<8I')
+assert META_STRUCT.size == META_SIZE
 
 # These one are default for class instanciation
 BUFFER_SIZE = 1024 * 64
 CHUNK_SIZE = BUFFER_SIZE - META_SIZE
 WRITE_BUFFER_SIZE = 5 * BUFFER_SIZE
+
+# Upper bound for the size of an *encrypted* chunk accepted when reading.
+# The size is read from the (unauthenticated) chunk header : without a limit,
+# a crafted file announcing a 4 GiB chunk forces the reader to buffer the whole
+# file in memory before failing. 64 MiB is far above any sane chunk_size
+# (default : 64 KiB). Writers are limited to half of it, to leave room for the
+# expansion of the cipher (Fernet encodes in base64 : +33%).
+MAX_CHUNK_SIZE = 64 * 1024 * 1024
+
+# Default filter for tar extraction : refuses absolute paths, path traversal,
+# links pointing outside the destination, device files, and clears setuid bits.
+# Python >= 3.14 does it by default, but not the previous versions.
+# Use extract(..., filter='fully_trusted') for an archive you trust.
+SAFE_EXTRACTION_FILTER = getattr(tarfile, 'data_filter', None)
 
 log = logging.getLogger('cofferfile')
 
@@ -142,18 +177,18 @@ class DecryptReader(io.BufferedIOBase):
         # return any data. In this case, try again after reading another block.
         while True:
             if self._decryptor.eof:
-                # ~ log.debug('here self._decryptor.eof %s'%size)
+                # The data received so far ended on a chunk boundary : there may
+                # be more. The same decryptor is kept, it holds the state of the
+                # stream (a new one would forget which chunk is expected).
                 rawblock = (self._decryptor.unused_data or
                     self._fp.read(self.buffer_size))
                 if not rawblock:
                     break
-                # Continue to next stream.
-                self._decryptor = self._decrypt_factory(**self._decrypt_args)
                 try:
                     data = self._decryptor.decrypt(rawblock, size)
                     self._marks += 1
                 except self._trailing_error:
-                    # Trailing data isn't a valid compressed stream; ignore it.
+                    # Trailing data isn't a valid stream; ignore it.
                     self._marks = 0
                     break
             else:
@@ -161,8 +196,7 @@ class DecryptReader(io.BufferedIOBase):
                 if self._decryptor.needs_input:
                     rawblock = self._fp.read(self.buffer_size)
                     if not rawblock:
-                        raise EOFError("Compressed file ended before the "
-                                       "end-of-stream marker was reached")
+                        raise TruncatedError("Encrypted file ended in the middle of a chunk")
                 else:
                     rawblock = b""
                 # ~ log.debug('rawblock %s'%len(rawblock))
@@ -173,6 +207,8 @@ class DecryptReader(io.BufferedIOBase):
             if data:
                 break
         if not data:
+            # End of the file : the last stream must be complete
+            self._decryptor.check_complete()
             self._eof = True
             self._size = self._pos
             return b""
@@ -236,14 +272,66 @@ class DecryptReader(io.BufferedIOBase):
 
 
 class Cryptor:
+    """Base class of the ciphers: framing, versions, integrity of the sequence.
 
-    def __init__(self, chunk_size=CHUNK_SIZE):
+    The base class is the identity cipher (it does not encrypt): subclasses
+    implement :meth:`_encrypt` and :meth:`_decrypt` for one chunk.
 
+    Three independent versions are involved (see ``docs/UPGRADING.md``):
+
+    - the **chunk format version** (``format_version``): how the plaintext of a
+      chunk is organised (sequence integrity). See ``cofferfile.formats``.
+    - the **cipher suite version** (``SUITE_VERSION``): which algorithm and
+      parameters encrypt the chunk. Stored in each chunk header.
+    - the **KDF profile** (``KDF_PROFILES``): how a password becomes a key.
+      Not stored in the files (the application keeps it with the salt).
+
+    :param chunk_size: size of the plaintext chunks (writing).
+    :param max_chunk_size: biggest encrypted chunk accepted (reading).
+    :param format_version: chunk format to write; default ``CURRENT_FORMAT_VERSION``.
+    :param allow_legacy: when False, refuse to read legacy (version 0) chunks.
+    """
+
+    SUITE_VERSION = 0
+    """Cipher suite written in the chunk headers. Bump it (and keep the old
+    implementation as ``_decrypt_suite_<n>``) when the algorithm changes."""
+
+    KDF_PROFILES = KdfProfiles({
+        # Frozen: never edit a profile, add a new one.
+        1: dict(key_len=32, N=2 ** 14, r=8, p=1, salt_len=32),
+        2: dict(key_len=32, N=2 ** 18, r=8, p=1, salt_len=32),
+    }, default=2)
+    """Versioned parameters of :meth:`derive`."""
+
+    def __init__(self, chunk_size=CHUNK_SIZE, max_chunk_size=MAX_CHUNK_SIZE,
+            format_version=None, allow_legacy=True):
+
+        # A null or negative chunk_size would silently write nothing at all
+        if isinstance(chunk_size, bool) or not isinstance(chunk_size, int) or chunk_size <= 0:
+            raise ValueError(f"Invalid chunk_size: {chunk_size!r} (must be a positive integer)")
+        # Writers are limited by the format (MAX_CHUNK_SIZE), whatever limit a
+        # reader is configured with : a file we write must be readable.
+        if chunk_size > MAX_CHUNK_SIZE // 2:
+            raise ValueError(f"Invalid chunk_size: {chunk_size!r} "
+                f"(maximum is {MAX_CHUNK_SIZE // 2})")
+        if isinstance(max_chunk_size, bool) or not isinstance(max_chunk_size, int) or max_chunk_size <= 0:
+            raise ValueError(f"Invalid max_chunk_size: {max_chunk_size!r} (must be a positive integer)")
+        if format_version is None:
+            format_version = CURRENT_FORMAT_VERSION
+        get_chunk_format(format_version)  # UnsupportedVersionError if unknown
         self.chunk_size = chunk_size
+        self.max_chunk_size = max_chunk_size
+        self.format_version = format_version
+        self.allow_legacy = bool(allow_legacy)
+        self._wstate = StreamState()   # stream being written
+        self._rstate = StreamState()   # stream being read
         self._marks = 0
         self.eof = False
         self.needs_input = True
+        # Bytes of an incomplete chunk (bytearray) and the total number of bytes
+        # (header included) needed to complete it.
         self.unused_data = None
+        self._need = 0
         self.unsent_data = b''
         self.pos = 0
         log.debug("Cryptor initialized")
@@ -261,103 +349,197 @@ class Cryptor:
         import importlib
         return importlib.import_module('secrets')
 
+    # ------------------------------------------------------ key derivation
+
     @classmethod
-    def derive(self, password, salt=None, key_len=32, N=2 ** 14, r=8, p=1, maxmem=0):
-        """Derive a key from password (experimental)
+    def kdf_params(cls, profile=None, **overrides):
+        """Return the parameters of a KDF profile (the default one if None).
+
+        Store the profile number with the salt: it is the only way to derive
+        again the key after the defaults are strengthened.
         """
+        return cls.KDF_PROFILES.params(profile, **overrides)
+
+    @classmethod
+    def _scrypt(cls, password, salt, key_len, N, r, p, maxmem=0):
+        """scrypt from hashlib. With ``maxmem=0`` the memory limit is computed
+        from the parameters: the default of OpenSSL (32 MiB) refuses N >= 2**15."""
+        if not maxmem:
+            maxmem = 128 * r * (N + p + 2) + 1024 * 1024
+        return cls._imp_hashlib.scrypt(password, salt=salt, n=N, r=r, p=p,
+            dklen=key_len, maxmem=maxmem)
+
+    @classmethod
+    def derive(cls, password, salt=None, key_len=None, N=None, r=None, p=None,
+            maxmem=0, *, profile=None):
+        """Derive a key from password (experimental)
+
+        The parameters come from the KDF profile (``profile=None``: the
+        default, i.e. the strongest). Explicit ``key_len``, ``N``, ``r``, ``p``
+        override the profile. Returns ``(salt, key)``.
+        """
+        params = cls.kdf_params(profile, key_len=key_len, N=N, r=r, p=p)
         if salt is None:
-            salt = self._imp_secrets.token_bytes(32)
+            salt = cls._imp_secrets.token_bytes(params['salt_len'])
         if isinstance(password, str):
             password = password.encode()
-        return salt, self._imp_hashlib.scrypt(password, salt=salt, n=N, r=r, p=p,
-            dklen=key_len, maxmem=maxmem)
+        return salt, cls._scrypt(password, salt, params['key_len'],
+            params['N'], params['r'], params['p'], maxmem)
+
+    # ------------------------------------------------------------ encryption
 
     def _encrypt(self, chunk):
         return chunk
 
-    def encode_meta(self, chunk_size):
-        """Always return 32 (META_SIZE) bytes string
+    def _decrypt(self, chunk):
+        return chunk
+
+    def _encrypt_suite(self, chunk):
+        """Encrypt with the current suite (``SUITE_VERSION``)."""
+        return self._encrypt(chunk)
+
+    def _decrypt_suite(self, suite, chunk):
+        """Decrypt a chunk written with cipher suite ``suite``.
+
+        The current suite uses :meth:`_decrypt`; an older one is delegated to
+        ``_decrypt_suite_<n>`` if the cipher defines it.
         """
-        ret = b''
-        ret += struct.pack('<I', chunk_size)
-        # We add blank data for later
-        for i in range(META_RESERV):
-            ret += struct.pack('<I', 0)
-        return ret
+        if suite == self.SUITE_VERSION:
+            return self._decrypt(chunk)
+        legacy = getattr(self, f"_decrypt_suite_{suite}", None)
+        if legacy is None:
+            raise UnsupportedVersionError(
+                f"Unsupported cipher suite {suite} for {type(self).__name__} "
+                f"(current: {self.SUITE_VERSION}). The file was probably written by a newer release.")
+        return legacy(chunk)
+
+    # --------------------------------------------------------------- framing
+
+    def encode_meta(self, chunk_size):
+        """Always return 32 (META_SIZE) bytes string: the header of a chunk
+        (size, chunk format version, cipher suite version, 5 reserved words).
+        """
+        return META_STRUCT.pack(chunk_size, self.format_version, self.SUITE_VERSION,
+            0, 0, 0, 0, 0)
 
     def decode_meta(self, data):
-        """Decode metadata from data and return length of data.
-        -1 no data to decode
-        -2 means not enough data
+        """Decode the header of a chunk.
+
+        Return ``(size, format_version, suite_version)``, where ``size`` is the
+        length of the encrypted payload, -1 if there is no data to decode, and
+        -2 if there is not enough data.
         """
         meta = data[:META_SIZE]
-        size_chunk = meta[:META_CHUNK]
-        if len(size_chunk) == 0:
-            return -1
+        if len(meta) == 0:
+            return -1, 0, 0
         if len(meta) < META_SIZE:
-            return -2
-        size = struct.unpack('<I', size_chunk)[0]
-        return size
+            return -2, 0, 0
+        words = META_STRUCT.unpack(meta)
+        return words[0], words[1], words[2]
 
     def crypt(self, data):
         """Crypt data"""
-        ret = b''
+        # A list + join : "ret += ..." copies the whole result each time (quadratic)
+        chunk_format = get_chunk_format(self.format_version)
+        parts = []
         beg = 0
         while True:
             chunk = data[beg:beg + self.chunk_size]
             if len(chunk) == 0:
                 break
-            enc = self._encrypt(chunk)
+            enc = self._encrypt_suite(chunk_format.seal(self._wstate, chunk))
             self._marks += 1
-            ret += self.encode_meta(len(enc))
-            ret += enc
+            parts.append(self.encode_meta(len(enc)))
+            parts.append(enc)
             if len(chunk) < self.chunk_size:
                 break
             beg += self.chunk_size
 
         # ~ log.debug("CofferEncryptor.compress : len ret %s, chunk size %s, marks %s" %
             # ~ (len(ret), self.chunk_size, self._marks))
-        return ret
+        return b''.join(parts)
+
+    def finish(self, new_file=False):
+        """Return the bytes closing the stream (the end-of-stream chunk).
+
+        Called once, when the file is closed. Without it, a reader can not tell
+        a complete file from one truncated at a chunk boundary.
+        ``new_file`` is True if the file was created (or truncated).
+        """
+        chunk_format = get_chunk_format(self.format_version)
+        if not chunk_format.needs_final(self._wstate, new_file):
+            return b''
+        enc = self._encrypt_suite(chunk_format.seal(self._wstate, b'', final=True))
+        self._marks += 1
+        return self.encode_meta(len(enc)) + enc
 
     def flush(self):
         """Flush"""
         return b''
 
-    def _decrypt(self, chunk):
-        return chunk
+    def check_complete(self):
+        """Raise :class:`TruncatedError` if the data read ends inside a stream.
+
+        Called by the reader when the end of the file is reached.
+        """
+        if self._rstate.open:
+            raise TruncatedError("End of file reached before the end-of-stream marker: "
+                "the file is truncated or chunks were removed")
 
     def decrypt(self, data, size=-1):
         """Decrypt data"""
         beg = 0
-        ret = b""
-        size_data = None
+        parts = []
         # ~ len_data = len(data)
         self.eof = False
         self.needs_input = True
         # ~ log.debug("len data %s dat %s, size %s" % (len(data), data[:15], size))
+        parse = True
         if self.unused_data is not None:
-            # ~ log.debug("len self.unused_data %s" % (len(self.unused_data)))
-            data = self.unused_data + data
-            self.unused_data = None
-        while True:
-            size_data = self.decode_meta(data[beg:])
-            if size_data == -1:
-                # ~ log.debug('len %s'%len(size_struct))
-                self.needs_input = False
-                self.eof = True
-                break
-            if size_data == -2:
-                self.unused_data = data[beg:]
-                break
-            chunk = data[beg + META_SIZE:beg + META_SIZE + size_data]
-
-            if len(chunk) < size_data:
-                self.unused_data = data[beg:]
-                break
-            ret += self._decrypt(chunk)
-            beg += size_data + META_SIZE
-
-        ret = self.unsent_data + ret
+            # An incomplete chunk is waiting : just append the new bytes
+            # (amortized O(1)) until it is complete. Concatenating
+            # "unused_data + data" at each call is quadratic : a chunk header
+            # announcing a huge size could burn the CPU of the reader.
+            self.unused_data.extend(data)
+            if len(self.unused_data) < self._need:
+                parse = False
+            else:
+                data = bytes(self.unused_data)
+                self.unused_data = None
+        if parse:
+            view = memoryview(data)
+            try:
+                while True:
+                    size_data, format_version, suite = self.decode_meta(view[beg:])
+                    if size_data == -1:
+                        # ~ log.debug('len %s'%len(size_struct))
+                        self.needs_input = False
+                        self.eof = True
+                        break
+                    if size_data == -2:
+                        self.unused_data = bytearray(view[beg:])
+                        self._need = META_SIZE
+                        break
+                    # The header is not authenticated : never trust it blindly
+                    if size_data > self.max_chunk_size:
+                        raise ValueError(f"Encrypted chunk too large ({size_data} bytes, "
+                            f"maximum is {self.max_chunk_size}) : corrupted or malicious file")
+                    if format_version == FORMAT_LEGACY and not self.allow_legacy:
+                        raise LegacyFormatError(
+                            "Legacy (version 0) chunk refused: it has no protection against "
+                            "removed or reordered chunks. Rewrite the file, or use allow_legacy=True.")
+                    chunk_format = get_chunk_format(format_version)
+                    end = beg + META_SIZE + size_data
+                    if end > len(data):
+                        self.unused_data = bytearray(view[beg:])
+                        self._need = META_SIZE + size_data
+                        break
+                    plain = self._decrypt_suite(suite, bytes(view[beg + META_SIZE:end]))
+                    parts.append(chunk_format.unseal(self._rstate, plain))
+                    beg = end
+            finally:
+                view.release()
+        ret = self.unsent_data + b"".join(parts)
         if self.eof is True and len(ret) > 0:
             self.eof = False
         if self.eof is True and len(ret) == 0:
@@ -407,7 +589,7 @@ class EncryptFile(BaseStream):
 
     def __init__(self, filename=None, mode=None, fileobj=None,
             chunk_size=CHUNK_SIZE, write_buffer_size=WRITE_BUFFER_SIZE,
-            cryptor=None, **cryptor_args):
+            cryptor=None, format_version=None, allow_legacy=True, **cryptor_args):
         """Constructor for the CofferFile class.
 
         At least one of fileobj and filename must be given a
@@ -434,7 +616,15 @@ class EncryptFile(BaseStream):
 
         Encryption is done by chunks to reduce memory footprint. The default
         chunk_size is 64KB.
+
+        The files written use the format ``format_version`` (default: the
+        current one, ``cofferfile.formats.CURRENT_FORMAT_VERSION``). Files of
+        every older version can be read, unless ``allow_legacy`` is False: it
+        then refuses the legacy (version 0) files, which have no protection of
+        the sequence of chunks.
         """
+        # Keep the object safe for close() / __del__ if the constructor fails
+        self.fileobj = None
         self.chunk_size = chunk_size
         if self.chunk_size != CHUNK_SIZE and write_buffer_size == WRITE_BUFFER_SIZE:
             write_buffer_size = 5 * (self.chunk_size + META_SIZE)
@@ -448,32 +638,49 @@ class EncryptFile(BaseStream):
                 filename = ''
         else:
             filename = os.fspath(filename)
-        if fileobj is None:
-            fileobj = self.myfileobj = builtins.open(filename, mode or 'rb') # noqa SIM115
-        else:
-            self.myfileobj = fileobj
-        if mode is None:
-            mode = getattr(fileobj, 'mode', 'rb')
 
         cryptor_cls = self.cryptor_factory(cryptor)
+        if format_version is not None:
+            cryptor_args['format_version'] = format_version
+        if not allow_legacy:
+            cryptor_args['allow_legacy'] = False
+
+        if mode is None:
+            mode = 'rb' if fileobj is None else getattr(fileobj, 'mode', 'rb')
+        if not isinstance(mode, str) or not mode.startswith(('r', 'w', 'a', 'x')):
+            raise ValueError(f"Invalid mode: {mode!r}")
 
         if mode.startswith('r'):
             self.mode = READ
-            raw = DecryptReader(self.myfileobj,
-                cryptor_cls, trailing_error=OSError, **cryptor_args)
-            self._buffer = io.BufferedReader(raw)
-
-        elif mode.startswith(('w', 'a', 'x')):
+        else:
             self.mode = WRITE
+            # In 'w' and 'x' modes the file starts empty in this session
+            self._new_file = mode.startswith(('w', 'x'))
             self._init_write(filename)
+            # Check the key and the parameters BEFORE opening the file :
+            # open(..., 'wb') truncates an existing file, and we must not
+            # destroy data because of an invalid key.
             self.crypt = cryptor_cls(chunk_size=self.chunk_size, **cryptor_args)
             self._buffer_size = write_buffer_size
-            self._buffer = io.BufferedWriter(_WriteBufferStream(self),
-                                             buffer_size=self._buffer_size)
 
-        else:
-            raise ValueError(f"Invalid mode: {mode!r}")
+        opened_here = fileobj is None
+        if opened_here:
+            fileobj = builtins.open(filename, mode) # noqa SIM115
+        try:
+            if self.mode == READ:
+                raw = DecryptReader(fileobj,
+                    cryptor_cls, trailing_error=OSError, **cryptor_args)
+                self._buffer = io.BufferedReader(raw)
+            else:
+                self._buffer = io.BufferedWriter(_WriteBufferStream(self),
+                                                 buffer_size=self._buffer_size)
+        except BaseException:
+            # Do not leak the file descriptor we opened
+            if opened_here:
+                fileobj.close()
+            raise
 
+        self.myfileobj = fileobj
         self.fileobj = fileobj
         # ~ log.debug("Init CofferFile")
 
@@ -596,6 +803,10 @@ class EncryptFile(BaseStream):
         try:
             if self.mode == WRITE:
                 self._buffer.flush()
+                # End-of-stream marker (and content of a new empty file)
+                tail = self.crypt.finish(new_file=self._new_file)
+                if tail:
+                    fileobj.write(tail)
             elif self.mode == READ:
                 self._buffer.close()
         finally:
@@ -693,6 +904,74 @@ class EncryptFile(BaseStream):
         """
         self._check_not_closed()
         return self._buffer.readline(size)
+
+
+class FormatInfo(NamedTuple):
+    """What :func:`read_format_info` found in a file."""
+
+    chunks: int
+    """Number of chunks."""
+    format_versions: tuple
+    """Sorted chunk format versions present (0 is the legacy format)."""
+    suite_versions: tuple
+    """Sorted cipher suite versions present."""
+
+    @property
+    def has_legacy(self):
+        """True if the file contains legacy (version 0) chunks: rewrite it to
+        get the protection of the current format."""
+        return FORMAT_LEGACY in self.format_versions
+
+    @property
+    def is_current(self):
+        """True if the file only uses the current chunk format."""
+        return self.format_versions == (CURRENT_FORMAT_VERSION,)
+
+
+def read_format_info(file):
+    """Tell which format versions a file uses, **without the key**.
+
+    Only the chunk headers are read (and skipped over the payloads), so it is
+    cheap on big files. It is *not* an integrity check: the headers are not
+    authenticated. Use it to find the files to rewrite after an upgrade.
+
+    :param file: a filename or a binary file object opened for reading.
+    :raises TruncatedError: the file ends inside a chunk.
+    """
+    opened = None
+    if isinstance(file, (str, bytes, os.PathLike)):
+        fp = opened = builtins.open(file, 'rb')
+    else:
+        fp = file
+    try:
+        seekable = fp.seekable()
+        if seekable:
+            start = fp.tell()
+            end = fp.seek(0, io.SEEK_END)
+            fp.seek(start)
+        chunks, formats, suites = 0, set(), set()
+        while True:
+            head = fp.read(META_SIZE)
+            if not head:
+                break
+            if len(head) < META_SIZE:
+                raise TruncatedError("File ends inside a chunk header")
+            size, format_version, suite = META_STRUCT.unpack(head)[:3]
+            if size > MAX_CHUNK_SIZE:
+                raise ValueError(f"Encrypted chunk too large ({size} bytes): not a coffer file?")
+            if seekable:
+                if fp.tell() + size > end:
+                    raise TruncatedError("File ends inside a chunk")
+                fp.seek(size, io.SEEK_CUR)
+            elif len(fp.read(size)) < size:
+                raise TruncatedError("File ends inside a chunk")
+            chunks += 1
+            formats.add(format_version)
+            suites.add(suite)
+        return FormatInfo(chunks, tuple(sorted(formats)), tuple(sorted(suites)))
+    finally:
+        if opened is not None:
+            opened.close()
 
 
 def _open_t(filename, mode="rb",

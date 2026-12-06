@@ -8,8 +8,15 @@ import tarfile
 
 from pyzstd import CParameter, DParameter, ZstdFile
 
+from cofferfile import SAFE_EXTRACTION_FILTER
+
 
 class ZstdTarFile(tarfile.TarFile):
+
+    # Safe default for extract()/extractall() (see cofferfile.SAFE_EXTRACTION_FILTER)
+    if SAFE_EXTRACTION_FILTER is not None:
+        extraction_filter = staticmethod(SAFE_EXTRACTION_FILTER)
+
     def __init__(self, name, mode='r', fileobj=None, level_or_option=None, zstd_dict=None, **kwargs):
 
         self.zstd_file = ZstdFile(name, mode,
