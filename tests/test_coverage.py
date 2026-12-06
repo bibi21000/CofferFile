@@ -539,3 +539,254 @@ def test_open_cls_text(random_path):
         assert efile.read() == text
     with _open_cls(path, 'rt', coffer_cls=ClsFile) as efile:
         assert efile.read() == text
+
+
+# --------------------------------------------------------------------------
+# decorator : remaining branches
+# --------------------------------------------------------------------------
+
+def test_reify_unwraps_classmethod():
+    class Foo:
+        @reify
+        @classmethod
+        def bar(cls):
+            return cls.__name__
+
+    assert Foo.bar == 'Foo'
+    assert Foo().bar == 'Foo'
+
+
+def test_reify_metadata():
+    class Foo:
+        @reify
+        def bar(cls):
+            """Some doc"""
+            return 1
+
+    descriptor = Foo.__dict__['bar']
+    assert isinstance(descriptor, reify)
+    assert descriptor.__name__ == 'bar'
+    assert descriptor.__doc__ == 'Some doc'
+
+
+def test_reify_get_without_objtype():
+    class Foo:
+        @reify
+        def bar(cls):
+            return cls
+
+    descriptor = Foo.__dict__['bar']
+    # inst is the class itself (python 3.9 classmethod chaining)
+    assert descriptor.__get__(Foo) is Foo
+
+    class Baz:
+        @reify
+        def bar(cls):
+            return cls
+
+    descriptor = Baz.__dict__['bar']
+    # inst is an instance : the class is deduced from it
+    assert descriptor.__get__(Baz()) is Baz
+
+
+def test_reify_cached_on_subclass_call_once():
+    calls = []
+
+    class Foo:
+        @reify
+        def bar(cls):
+            calls.append(cls)
+            return len(calls)
+
+    assert Foo.bar == 1
+    assert Foo.bar == 1
+    assert Foo().bar == 1
+    assert len(calls) == 1
+
+
+# --------------------------------------------------------------------------
+# Cryptor lazy loaders and derive
+# --------------------------------------------------------------------------
+
+@pytest.fixture
+def fresh_cofferfile():
+    """A fresh copy of the module : lazy loaders are not cached yet"""
+    return runpy.run_path(cofferfile.__file__, run_name='cofferfile_fresh')
+
+
+def test_cryptor_lazy_loaders(fresh_cofferfile):
+    import hashlib
+    import secrets
+    fresh_cryptor = fresh_cofferfile['Cryptor']
+    assert fresh_cryptor._imp_hashlib is hashlib
+    assert fresh_cryptor._imp_secrets is secrets
+
+
+def test_cryptor_derive(fresh_cofferfile):
+    import hashlib
+    fresh_cryptor = fresh_cofferfile['Cryptor']
+
+    # Random salt
+    salt, key = fresh_cryptor.derive(b'password')
+    assert len(salt) == 32
+    assert len(key) == 32
+    assert fresh_cryptor.derive(b'password')[0] != salt
+
+    # Given salt : deterministic and equal to hashlib.scrypt
+    salt = b'0' * 32
+    _, key1 = fresh_cryptor.derive(b'password', salt=salt)
+    _, key2 = fresh_cryptor.derive(b'password', salt=salt)
+    assert key1 == key2
+    assert key1 == hashlib.scrypt(b'password', salt=salt, n=2 ** 14, r=8,
+        p=1, dklen=32, maxmem=0)
+
+    # str passwords are encoded
+    ret_salt, key3 = fresh_cryptor.derive('password', salt=salt)
+    assert ret_salt == salt
+    assert key3 == key1
+
+    # Parameters are taken into account
+    _, key4 = fresh_cryptor.derive(b'password', salt=salt, key_len=16)
+    assert len(key4) == 16
+    _, key5 = fresh_cryptor.derive(b'other', salt=salt)
+    assert key5 != key1
+
+
+def test_derive_on_cryptor_class():
+    salt, key = Cryptor.derive('pwd', salt=b'1' * 32, N=2 ** 4)
+    assert salt == b'1' * 32
+    assert len(key) == 32
+
+
+# --------------------------------------------------------------------------
+# EncryptFile : custom chunk size and named cryptor
+# --------------------------------------------------------------------------
+
+def test_encryptfile_custom_chunk_size_roundtrip():
+    chunk_size = 1024
+    data = os.urandom(chunk_size * 3 + 17)
+
+    fobj = io.BytesIO()
+    efile = DummyFile(fileobj=fobj, mode='wb', chunk_size=chunk_size)
+    assert efile.chunk_size == chunk_size
+    efile.write(data)
+    efile.flush()
+
+    fobj.seek(0)
+    with DummyFile(fileobj=fobj, mode='rb', chunk_size=chunk_size) as efile:
+        assert efile.read() == data
+
+
+def test_encryptfile_custom_chunk_size_keeps_explicit_buffer():
+    fobj = io.BytesIO()
+    efile = DummyFile(fileobj=fobj, mode='wb', chunk_size=1024,
+        write_buffer_size=4096)
+    efile.write(b'abc')
+    efile.flush()
+    assert fobj.getvalue()
+
+
+def test_encryptfile_cryptor_factory_named(monkeypatch):
+    class FakeEntry:
+        name = 'fake'
+
+        def load(self):
+            return Cryptor
+
+    class FakeMetadata:
+        calls = []
+
+        @classmethod
+        def entry_points(cls, **kwargs):
+            cls.calls.append(kwargs)
+            return [FakeEntry()]
+
+    monkeypatch.setattr(EncryptFile, '_imp_metadata', FakeMetadata)
+    assert EncryptFile.cryptor_factory('fake') is Cryptor
+    assert FakeMetadata.calls == [
+        {'group': 'cofferfile.cryptor', 'name': 'fake'}]
+
+
+def test_encryptfile_cryptor_factory_ambiguous(monkeypatch):
+    class FakeMetadata:
+        @staticmethod
+        def entry_points(**kwargs):
+            return []
+
+    monkeypatch.setattr(EncryptFile, '_imp_metadata', FakeMetadata)
+    with pytest.raises(IndexError, match='found 0 matches'):
+        EncryptFile.cryptor_factory('missing')
+
+
+# --------------------------------------------------------------------------
+# zstd tools
+# --------------------------------------------------------------------------
+
+def test_clean_level_or_option():
+    pyzstd = pytest.importorskip('pyzstd')
+    from cofferfile.zstd import clean_level_or_option
+    CParameter, DParameter = pyzstd.CParameter, pyzstd.DParameter
+
+    assert clean_level_or_option(None) is None
+    assert clean_level_or_option(None, 'w') is None
+
+    # Note : CParameter.compressionLevel == DParameter.windowLogMax == 100,
+    # they would collide as dict keys
+    options = {CParameter.checksumFlag: 1, DParameter.windowLogMax: 20}
+    # Reading : only decompression parameters are kept
+    assert clean_level_or_option(options, 'r') == {DParameter.windowLogMax: 20}
+    assert clean_level_or_option(options, 'rb') == {DParameter.windowLogMax: 20}
+    # Writing : only compression parameters are kept
+    assert clean_level_or_option(options, 'w') == {CParameter.checksumFlag: 1}
+    assert clean_level_or_option(options, 'wb') == {CParameter.checksumFlag: 1}
+
+    # Nothing left after cleaning
+    assert clean_level_or_option({CParameter.checksumFlag: 1}, 'r') is None
+    assert clean_level_or_option({DParameter.windowLogMax: 20}, 'w') is None
+    assert clean_level_or_option({}, 'w') is None
+
+
+def test_zstdtarfile_roundtrip(tmp_path):
+    pyzstd = pytest.importorskip('pyzstd')
+    from cofferfile.zstd import ZstdTarFile
+
+    src = tmp_path / 'hello.txt'
+    src.write_bytes(b'hello zstd tar' * 100)
+    archive = str(tmp_path / 'archive.tar.zst')
+
+    options = {pyzstd.CParameter.checksumFlag: 1,
+        pyzstd.DParameter.windowLogMax: 27}
+    with ZstdTarFile(archive, 'w', level_or_option=options) as tar:
+        tar.add(str(src), arcname='hello.txt')
+
+    with ZstdTarFile(archive, 'r', level_or_option=options) as tar:
+        assert tar.getnames() == ['hello.txt']
+        assert tar.extractfile('hello.txt').read() == src.read_bytes()
+
+    # Default options
+    archive2 = str(tmp_path / 'archive2.tar.zst')
+    with ZstdTarFile(archive2, 'w') as tar:
+        tar.add(str(src), arcname='hello.txt')
+    with ZstdTarFile(archive2) as tar:
+        assert tar.getnames() == ['hello.txt']
+
+
+def test_zstdtarfile_init_failure_closes_zstd_file(tmp_path, monkeypatch):
+    pytest.importorskip('pyzstd')
+    import tarfile
+    from cofferfile import zstd as zstd_mod
+
+    closed = []
+    real_close = zstd_mod.ZstdFile.close
+
+    def tracking_close(self):
+        closed.append(True)
+        return real_close(self)
+
+    monkeypatch.setattr(zstd_mod.ZstdFile, 'close', tracking_close)
+
+    bad = tmp_path / 'bad.tar.zst'
+    bad.write_bytes(b'this is not a zstd archive')
+    with pytest.raises(Exception):
+        zstd_mod.ZstdTarFile(str(bad), 'r')
+    assert closed
