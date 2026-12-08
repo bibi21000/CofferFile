@@ -12,6 +12,7 @@ for encrypting files with Fernet, Nacl, ...
  - chainable with other python xxxFile interfaces (stream mode)
  - interface to compress/encrypt and decrypt/decompress (with pyzstd) in stream mode
  - look at BENCHMARK.md ... and chain :)
+ - For statistics about python versions, look at RUNTIME.md
 
 If you're looking for a more powerfull storage for your sensible datas,
 look at PyCoffer : https://github.com/bibi21000/PyCoffer.

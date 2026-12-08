@@ -30,14 +30,17 @@ build:
 	rm -rf dist
 	./venv/bin/python3 -m build
 
-testpypi:
+checkpypi:
+	./venv/bin/python3 -m twine check dist/*
+
+testpypi: checkpypi
 	./venv/bin/python3 -m twine upload --repository testpypi --verbose dist/*
+
+pypi: checkpypi
+	./venv/bin/python3 -m twine upload --repository pypi --verbose dist/*
 
 doc:
 	./venv/bin/pdoc --output-directory docs cofferfile/decorator.py cofferfile/zstd.py cofferfile/__init__.py
-
-pypi:
-	./venv/bin/python3 -m twine upload --repository pypi --verbose dist/*
 
 ruff:
 	./venv/bin/ruff check cofferfile/
@@ -52,6 +55,10 @@ tests:
 benchmark:
 	./venv/bin/pip install .[benchmark]
 	./venv/bin/pytest tests/test_benchmark.py
+
+runtime:
+	./venv/bin/pip install .[benchmark]
+	RUNTIME_MD=1 ./venv/bin/pytest tests/test_runtime.py --no-cov
 
 tests/test_fernetfile_fernet.py:
 	cd tests && ln -s ../../FernetFile/tests/test_fernet.py test_fernetfile_fernet.py
