@@ -537,7 +537,7 @@ class Cryptor:
         """
         if suite == self.SUITE_VERSION:
             if aad is not None and self._binds_header(suite):
-                decrypt = lambda c: self._decrypt_aad(c, aad)  # noqa: E731
+                decrypt = lambda c: self._decrypt_aad(c, aad)
             else:
                 decrypt = self._decrypt
         else:
