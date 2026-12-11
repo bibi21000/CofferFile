@@ -17,7 +17,7 @@ import pytest
 
 import cofferfile
 from cofferfile import (
-    CHUNK_SIZE, META_SIZE, Cryptor, DecryptReader, EncryptFile,
+    CHUNK_SIZE, META_SIZE, Cryptor, DecryptReader, EncryptFile, TruncatedError,
     _open_t,
 )
 
@@ -562,8 +562,11 @@ def test_exception_in_with_block_still_closes(tmp_path):
             efile.write(b'abc')
             raise RuntimeError('boom')
     assert efile.closed
+    # The file is closed, but NOT sealed: a partial write must not look complete
+    # (see test_abort_append.py)
     with Plain(path, 'rb') as reader:
-        assert reader.read() == b'abc'
+        with pytest.raises(TruncatedError):
+            reader.read()
 
 
 def test_close_closes_underlying_file_even_if_flush_fails():

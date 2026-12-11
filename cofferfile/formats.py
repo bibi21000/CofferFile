@@ -111,6 +111,14 @@ class ChunkFormat:
         """
         raise NotImplementedError
 
+    def is_final(self, plain):
+        """Whether the decrypted chunk ``plain`` ends its stream.
+
+        Stateless: used to check the last chunk of a file before appending to
+        it. A format without end marker returns True.
+        """
+        raise NotImplementedError
+
 
 @register_chunk_format
 class LegacyChunkFormat(ChunkFormat):
@@ -137,6 +145,9 @@ class LegacyChunkFormat(ChunkFormat):
         # No end marker in this format. But a new file must not be empty
         # (an empty file can not be told from a truncated one).
         return new_file and state.counter == 0
+
+    def is_final(self, plain):
+        return True  # no end marker: nothing to check
 
 
 @register_chunk_format
@@ -191,3 +202,11 @@ class V1ChunkFormat(ChunkFormat):
 
     def needs_final(self, state, new_file):
         return state.open or new_file
+
+    def is_final(self, plain):
+        if len(plain) < self.HEADER.size:
+            raise IntegrityError("Chunk too short to hold its header")
+        version, _stream_id, _counter, flags = self.HEADER.unpack_from(plain)
+        if version != self.version:
+            raise IntegrityError("Chunk format version does not match the authenticated one")
+        return bool(flags & self.FLAG_FINAL)

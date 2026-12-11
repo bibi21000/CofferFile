@@ -1,19 +1,24 @@
 """Exceptions raised by cofferfile itself.
 
-Errors raised by the crypto backends (``InvalidToken``, ``CryptoError``,
-``TinkError``, ``ValueError`` of pycryptodome) are *not* wrapped: they still
-reach the caller unchanged, so existing ``except`` clauses keep working.
+A chunk which fails authentication (wrong key, modified data) raises
+:class:`AuthenticationError`. It is *also* an instance of the error of the
+crypto backend (``InvalidToken``, ``CryptoError``, ``TinkError``, ``ValueError``
+of pycryptodome), so existing ``except`` clauses keep working, and the
+original exception is its ``__cause__``.
 
 The exceptions below also derive from the builtin exception which was raised
 before they existed (``ValueError`` or ``EOFError``), for the same reason.
 """
 
 __all__ = [
+    "AuthenticationError",
     "CofferError",
     "IntegrityError",
     "LegacyFormatError",
     "TruncatedError",
+    "UnsafeExtractionError",
     "UnsupportedVersionError",
+    "authentication_error",
 ]
 
 
@@ -39,3 +44,43 @@ class UnsupportedVersionError(CofferError, ValueError):
 
 class LegacyFormatError(CofferError, ValueError):
     """A legacy (version 0) chunk was found while ``allow_legacy=False``."""
+
+
+class AuthenticationError(IntegrityError):
+    """A chunk failed authentication: the key is wrong or the data was modified.
+
+    The two can not be told apart. Raised in place of the error of the crypto
+    backend, of which it is also an instance (see the module documentation).
+    """
+
+
+class UnsafeExtractionError(CofferError, RuntimeError):
+    """Extraction of a tar archive refused: this Python has no tarfile
+    extraction filter, so a hostile archive could write outside the destination."""
+
+
+_AUTH_CLASSES = {}
+_AUTH_MESSAGE = "Authentication failed: wrong key or modified data"
+
+
+def authentication_error(exc):
+    """Return the :class:`AuthenticationError` to raise instead of ``exc``.
+
+    It is also an instance of ``type(exc)``, when Python can build such a class.
+    """
+    base = type(exc)
+    if issubclass(AuthenticationError, base):
+        cls = AuthenticationError
+    else:
+        cls = _AUTH_CLASSES.get(base)
+        if cls is None:
+            try:
+                cls = type(f"Authentication{base.__name__}", (AuthenticationError, base),
+                    {"__module__": __name__})
+            except TypeError:  # incompatible layouts
+                cls = AuthenticationError
+            _AUTH_CLASSES[base] = cls
+    try:
+        return cls(*(exc.args or (_AUTH_MESSAGE,)))
+    except Exception:  # noqa: BLE001 - any constructor of any backend
+        return AuthenticationError(_AUTH_MESSAGE)
