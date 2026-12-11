@@ -169,4 +169,6 @@ def test_real_ciphers_declare_their_suite():
         except Exception:
             continue
         assert isinstance(getattr(mod, cls).SUITE_VERSION, int)
-        assert getattr(mod, cls).SUITE_VERSION == 0   # algorithms unchanged since format 0
+        # tink: suite 1 authenticates the header (AAD); the others are unchanged since format 0
+        expected = 1 if module == "tinkfile" else 0
+        assert getattr(mod, cls).SUITE_VERSION == expected

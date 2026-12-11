@@ -352,6 +352,19 @@ class Cryptor:
     """Cipher suite written in the chunk headers. Bump it (and keep the old
     implementation as ``_decrypt_suite_<n>``) when the algorithm changes."""
 
+    AAD_SUITE = None
+    """First cipher suite whose chunks **authenticate their own header**.
+
+    The header of a chunk (format version, cipher suite) is not inside the
+    encrypted payload, so without this anybody can rewrite it, for example
+    to turn a version 1 chunk into a legacy (version 0) one and bypass the
+    checks of the sequence. A cipher with an AEAD (AES-GCM, ChaCha20-Poly1305,
+    Tink...) sets this to the suite number from which it implements
+    :meth:`_encrypt_aad` and :meth:`_decrypt_aad`: the header is then passed as
+    *associated data* (see :meth:`header_aad`) and a modified header makes the
+    authentication fail (:class:`AuthenticationError`). ``None`` (default): the
+    cipher has no associated data (Fernet...) and its header stays unauthenticated."""
+
     KDF_PROFILES = KdfProfiles({
         # Frozen: never edit a profile, add a new one.
         1: {'key_len': 32, 'N': 2 ** 14, 'r': 8, 'p': 1, 'salt_len': 32},
@@ -480,18 +493,53 @@ class Cryptor:
     def _decrypt(self, chunk):
         return chunk
 
-    def _encrypt_suite(self, chunk):
-        """Encrypt with the current suite (``SUITE_VERSION``)."""
+    @staticmethod
+    def header_aad(format_version, suite):
+        """The associated data which binds a chunk to its header.
+
+        It is the header of the chunk (see :meth:`encode_meta`) with the size
+        set to 0: the size is not needed (a wrong size cuts the payload at the
+        wrong place, which fails the authentication), and it is not known
+        before the payload is encrypted. The format version and the cipher
+        suite are the fields an attacker wants to change.
+        """
+        return META_STRUCT.pack(0, format_version, suite, 0, 0, 0, 0, 0)
+
+    def _binds_header(self, suite):
+        """Whether chunks of cipher suite ``suite`` authenticate their header."""
+        return self.AAD_SUITE is not None and suite >= self.AAD_SUITE
+
+    def _encrypt_aad(self, chunk, aad):
+        """Encrypt ``chunk`` with ``aad`` as associated data (AEAD ciphers)."""
+        raise NotImplementedError(f"{type(self).__name__} has no associated data support")
+
+    def _decrypt_aad(self, chunk, aad):
+        """Decrypt ``chunk`` authenticated with ``aad`` (AEAD ciphers)."""
+        raise NotImplementedError(f"{type(self).__name__} has no associated data support")
+
+    def _encrypt_suite(self, chunk, aad=None):
+        """Encrypt with the current suite (``SUITE_VERSION``).
+
+        ``aad`` is the header of the chunk (:meth:`header_aad`): used by the
+        ciphers which authenticate it (``AAD_SUITE``), ignored by the others.
+        """
+        if aad is not None and self._binds_header(self.SUITE_VERSION):
+            return self._encrypt_aad(chunk, aad)
         return self._encrypt(chunk)
 
-    def _decrypt_suite(self, suite, chunk):
+    def _decrypt_suite(self, suite, chunk, aad=None):
         """Decrypt a chunk written with cipher suite ``suite``.
 
-        The current suite uses :meth:`_decrypt`; an older one is delegated to
-        ``_decrypt_suite_<n>`` if the cipher defines it.
+        The current suite uses :meth:`_decrypt` (or :meth:`_decrypt_aad` when
+        it authenticates its header); an older one is delegated to
+        ``_decrypt_suite_<n>`` if the cipher defines it. ``aad`` is the header
+        of the chunk as the reader found it (:meth:`header_aad`).
         """
         if suite == self.SUITE_VERSION:
-            decrypt = self._decrypt
+            if aad is not None and self._binds_header(suite):
+                decrypt = lambda c: self._decrypt_aad(c, aad)  # noqa: E731
+            else:
+                decrypt = self._decrypt
         else:
             decrypt = getattr(self, f"_decrypt_suite_{suite}", None)
             if decrypt is None:
@@ -539,7 +587,8 @@ class Cryptor:
             chunk = data[beg:beg + self.chunk_size]
             if len(chunk) == 0:
                 break
-            enc = self._encrypt_suite(chunk_format.seal(self._wstate, chunk))
+            enc = self._encrypt_suite(chunk_format.seal(self._wstate, chunk),
+                self.header_aad(self.format_version, self.SUITE_VERSION))
             self._marks += 1
             parts.append(self.encode_meta(len(enc)))
             parts.append(enc)
@@ -561,7 +610,8 @@ class Cryptor:
         chunk_format = get_chunk_format(self.format_version)
         if not chunk_format.needs_final(self._wstate, new_file):
             return b''
-        enc = self._encrypt_suite(chunk_format.seal(self._wstate, b'', final=True))
+        enc = self._encrypt_suite(chunk_format.seal(self._wstate, b'', final=True),
+            self.header_aad(self.format_version, self.SUITE_VERSION))
         self._marks += 1
         return self.encode_meta(len(enc)) + enc
 
@@ -626,7 +676,7 @@ class Cryptor:
         payload = fp.read(length)
         if len(payload) < length:
             raise TruncatedError("File ends inside a chunk: cannot append")
-        plain = self._decrypt_suite(suite, payload)
+        plain = self._decrypt_suite(suite, payload, self.header_aad(format_version, suite))
         if not chunk_format.is_final(plain):
             raise TruncatedError("The file does not end with an end-of-stream marker "
                 "(interrupted write ?): appending would corrupt it. "
@@ -681,7 +731,8 @@ class Cryptor:
                         self.unused_data = bytearray(view[beg:])
                         self._need = META_SIZE + size_data
                         break
-                    plain = self._decrypt_suite(suite, bytes(view[beg + META_SIZE:end]))
+                    plain = self._decrypt_suite(suite, bytes(view[beg + META_SIZE:end]),
+                        self.header_aad(format_version, suite))
                     parts.append(chunk_format.unseal(self._rstate, plain))
                     beg = end
             finally:

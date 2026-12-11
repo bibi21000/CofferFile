@@ -89,7 +89,8 @@ def test_current_file_header(cipher, sample_data):
         words = struct.unpack("<8I", chunk[:META])
         assert words[0] == len(chunk) - META
         assert words[1] == cofferfile.CURRENT_FORMAT_VERSION
-        assert words[2] == 0                      # cipher suite
+        # cipher suite: 1 for the AEAD ciphers which authenticate the header (tink)
+        assert words[2] == (1 if cipher.name == "tink" else 0)
         assert words[3:] == (0, 0, 0, 0, 0)       # reserved
     info = read_format_info(io.BytesIO(blob))
     assert info.is_current and info.chunks == len(split_chunks(blob))

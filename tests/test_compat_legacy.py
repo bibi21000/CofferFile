@@ -104,9 +104,10 @@ def test_rewriting_gives_the_current_format(golden, tmp_path):
 
 
 def test_current_files_can_not_be_read_as_legacy_by_a_downgrade(golden, tmp_path):
-    """Flipping the (unauthenticated) version word of a current chunk to 0
-    must not give back the data: the authenticated header is then part of it,
-    and with allow_legacy=False it is refused."""
+    """Flipping the version word of a current chunk to 0 must not give back the
+    data. With an AEAD cipher (tink) the header is associated data, so the
+    authentication fails; otherwise the authenticated header is part of the
+    payload, and with allow_legacy=False it is refused."""
     module, layer, case, path = golden
     if layer != "plain":
         pytest.skip("same container for every layer: covered by the plain files")
@@ -119,6 +120,14 @@ def test_current_files_can_not_be_read_as_legacy_by_a_downgrade(golden, tmp_path
         blob[pos + 4:pos + 8] = (0).to_bytes(4, "little")
         pos += cofferfile.META_SIZE + size
     new.write_bytes(bytes(blob))
+    if module == "tink":
+        # refused as legacy when allow_legacy=False, and in permissive mode the
+        # header is authenticated: the downgrade fails instead of skipping the checks
+        with pytest.raises(LegacyFormatError):
+            _read(module, layer, new, allow_legacy=False)
+        with pytest.raises(cofferfile.AuthenticationError):
+            _read(module, layer, new)
+        return
     with pytest.raises(LegacyFormatError):
         _read(module, layer, new, allow_legacy=False)
     # permissive mode: not an error, but the data is visibly corrupted
