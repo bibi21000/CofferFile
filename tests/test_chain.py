@@ -217,6 +217,11 @@ def test_bz2_crypt(random_path, random_name, buff_size, file_size):
         chunk = datar[beg + cofferfile.META_SIZE:beg + size_data + cofferfile.META_SIZE]
         beg += size_data + cofferfile.META_SIZE
         plain = fkey.decrypt(chunk)
+        # Suite 1 : fernet has no associated data, a copy of the header (size 0)
+        # starts the encrypted data, where the HMAC authenticates it
+        assert plain[:cofferfile.META_SIZE] == cofferfile.Cryptor.header_aad(
+            cofferfile.CURRENT_FORMAT_VERSION, 1)
+        plain = plain[cofferfile.META_SIZE:]
         version, _, number, flags = inner.unpack_from(plain)
         assert version == cofferfile.CURRENT_FORMAT_VERSION
         assert number == counter
