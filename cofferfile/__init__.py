@@ -455,11 +455,45 @@ class Cryptor:
         the profile.
         """
         params = cls.kdf_params(profile, key_len=key_len, N=N, r=r, p=p, normalize=normalize)
-        if salt is None:
-            salt = cls._imp_secrets.token_bytes(params['salt_len'])
+        cls._check_scrypt_costs(params['N'], params['r'], params['p'])
+        salt = cls._derive_salt(salt, params)
         password = cls._password_bytes(password, params.get('normalize'))
         return salt, cls._scrypt(password, salt, params['key_len'],
             params['N'], params['r'], params['p'], maxmem)
+
+    @classmethod
+    def _derive_salt(cls, salt, params):
+        """Generate or validate the caller-supplied salt of ``derive``.
+
+        A random salt of ``params['salt_len']`` bytes is generated when
+        ``salt`` is None. A caller-supplied salt must be bytes-like and at
+        least ``params['salt_len']`` bytes long (an empty or too-short salt
+        would silently weaken the derivation)."""
+        if salt is None:
+            return cls._imp_secrets.token_bytes(params['salt_len'])
+        if isinstance(salt, str):
+            raise TypeError("salt must be bytes, not str (encode it explicitly)")
+        if isinstance(salt, (bytearray, memoryview)):
+            salt = bytes(salt)
+        if not isinstance(salt, bytes):
+            raise TypeError(f"salt must be bytes, not {type(salt).__name__}")
+        if len(salt) < params['salt_len']:
+            raise ValueError("salt must be at least "
+                f"{params['salt_len']} bytes, not {len(salt)}")
+        return salt
+
+    @staticmethod
+    def _check_scrypt_costs(N, r, p):
+        """Refuse scrypt cost parameters too low to be safe.
+
+        The profiles are trusted (they are frozen literals); this protects
+        the explicit overrides: ``N=2`` used to derive a weak key silently."""
+        if N < 2 ** 10:
+            raise ValueError(f"Invalid scrypt cost: N={N} (must be >= 2**10)")
+        if r < 8:
+            raise ValueError(f"Invalid scrypt cost: r={r} (must be >= 8)")
+        if p < 1:
+            raise ValueError(f"Invalid scrypt cost: p={p} (must be >= 1)")
 
     @staticmethod
     def _password_bytes(password, normalize=None):
@@ -877,9 +911,10 @@ class EncryptFile(BaseStream):
         not be read. A missing or empty file is treated as a new one. The check
         needs a readable and seekable file object, it is skipped otherwise.
 
-        ``permissions`` (for example ``0o600``) sets the mode of a file this
-        call creates (the umask applies, except with ``atomic=True``);
-        without it the process default is used, usually world readable. With
+        ``permissions`` (for example ``0o644``) sets the mode of a file this
+        call creates; without it a created file is **private** (``0o600``),
+        whatever the umask is (the umask can only remove permission bits).
+        The mode of an existing file is never changed. With
         ``nofollow=True`` a ``filename`` that is a symbolic link is refused
         (``OSError``) instead of followed, so nothing is written through it
         (POSIX only: ignored where ``os.O_NOFOLLOW`` does not exist).
@@ -890,24 +925,41 @@ class EncryptFile(BaseStream):
         parse, execute, delete the source...) until the end was reached without
         error, or call :meth:`verify` first. See ``docs/SECURITY_NOTES.md``.
         """
+        if cryptor is not None and not isinstance(cryptor, str):
+            raise TypeError(f"Invalid cryptor: {cryptor!r} "
+                "(must be the registered name of a cryptor, as a str)")
         # Keep the object safe for close() / __del__ if the constructor fails
         self.fileobj = None
         self._aborted = False
         self._atomic_tmp = None
         self._atomic_dest = None
         self.chunk_size = chunk_size
+        # Validate before anything is opened (and truncated): unlike
+        # chunk_size, write_buffer_size used to fail late, inside
+        # io.BufferedWriter, with a generic message.
+        if isinstance(write_buffer_size, bool) or not isinstance(write_buffer_size, int) \
+                or write_buffer_size <= 0:
+            raise ValueError(f"Invalid write_buffer_size: {write_buffer_size!r} "
+                "(must be a positive integer)")
         if self.chunk_size != CHUNK_SIZE and write_buffer_size == WRITE_BUFFER_SIZE:
             write_buffer_size = 5 * (self.chunk_size + META_SIZE)
-        if mode and ('t' in mode or 'U' in mode):
-            raise ValueError(f"Invalid mode: {mode!r}")
-        if mode and 'b' not in mode:
-            mode += 'b'
+        if mode is not None:
+            if not isinstance(mode, str) or not mode or mode[0] not in 'rwax':
+                # Validate before normalizing, so the reported mode is the
+                # one the caller gave ('z', not the normalized 'zb').
+                raise ValueError(f"Invalid mode: {mode!r}")
+            if 't' in mode or 'U' in mode:
+                raise ValueError(f"Invalid mode: {mode!r}")
+            if 'b' not in mode:
+                mode += 'b'
         if filename is None:
             filename = getattr(fileobj, 'name', '')
             if not isinstance(filename, (str, bytes)):
                 filename = ''
         else:
             filename = os.fspath(filename)
+        if fileobj is None and not filename:
+            raise ValueError("Either filename or fileobj must be given")
 
         cryptor_cls = self.cryptor_factory(cryptor)
         if not callable(cryptor_cls):
@@ -993,7 +1045,8 @@ class EncryptFile(BaseStream):
         else:
             crpt = self._imp_metadata.entry_points(group='cofferfile.cryptor', name=name)
             if len(crpt) != 1:
-                raise IndexError(f"Problem loading {name} : found {len(crpt)} matches")
+                # A bad configuration argument: ValueError, not IndexError.
+                raise ValueError(f"Problem loading {name} : found {len(crpt)} matches")
             return next(iter(crpt)).load()
             # ~ return tuple(crpt)[0].load()
 
@@ -1129,13 +1182,18 @@ class EncryptFile(BaseStream):
     @staticmethod
     def _open_file(filename, mode, permissions=None, nofollow=False):
         """``open()`` with the ``permissions`` of a created file and, with
-        ``nofollow``, a refusal of symbolic links."""
-        if permissions is None and not nofollow:
-            return builtins.open(filename, mode)
+        ``nofollow``, a refusal of symbolic links.
+
+        A created file is private (0600) by default: the umask can only
+        remove permission bits, so it never makes the file readable by
+        group or others. Pass ``permissions`` explicitly to widen it, and
+        note that the mode of an existing file is never changed."""
+        if permissions is None:
+            permissions = 0o600
         extra = getattr(os, 'O_NOFOLLOW', 0) if nofollow else 0
 
         def opener(path, flags):
-            return os.open(path, flags | extra, 0o666 if permissions is None else permissions)
+            return os.open(path, flags | extra, permissions)
         return builtins.open(filename, mode, opener=opener)
 
     def verify(self):

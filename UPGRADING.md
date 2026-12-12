@@ -203,6 +203,48 @@ The errors of the crypto backends (`InvalidToken`, `CryptoError`, `TinkError`,
 * `TinkCryptor.derive()` accepts `normalize` and refuses an empty password, like
   the other ciphers.
 
+### Hardening from the security audit of 2026-12
+
+The full report lives in [AUDITS.md](AUDITS.md). None of the changes below
+touches the file format or the frozen KDF profiles: old files and old keys
+stay readable.
+
+1. **New files default to mode 0600** (finding F-5 — **implemented**). A new
+   file used to inherit the process umask, which is usually 0644: encrypted
+   data readable by group and others. The default mode of a created file is
+   now `0o600`, whatever the umask; pass `permissions=` explicitly if your use
+   case really needs group/other access. Existing files are never touched.
+2. **`derive()` validates its inputs** (findings F-1 and F-2 —
+   **implemented**). A caller-supplied salt must be bytes-like and at least
+   `salt_len` bytes long (an empty or too-short salt used to be accepted), and
+   the scrypt cost overrides are floored (`N >= 2**10`, `r >= 8`, `p >= 1`):
+   `N=2` used to silently derive a weak key. The frozen profiles all sit above
+   the floor; the known-answer tests of `tests/test_kdf.py` keep every profile
+   stable.
+3. **Cleaner error paths** (findings F-6 and F-8 — **implemented**). An
+   unknown cryptor name now raises `ValueError` (was a bare `IndexError`), a
+   cryptor passed as a class raises `TypeError`, a call with neither filename
+   nor fileobj raises `ValueError` (was `FileNotFoundError: ''`), an invalid
+   mode is reported as given (`'z'`, not the normalized `'zb'`), and
+   `write_buffer_size` is validated **before** the file is opened (it used to
+   fail late, after the truncation). Update code which caught `IndexError` or
+   `FileNotFoundError` for these cases.
+4. **Invalid zstd option keys raise** (finding F-10 — **implemented**). An
+   option key which is neither a `CParameter` nor a `DParameter` used to be
+   silently dropped (a typo changed nothing); it now raises `TypeError`. The
+   per-mode filtering of valid parameters (e.g. `CParameter` in read mode) is
+   unchanged and intended.
+5. **`allow_legacy=False` will become the default** (finding F-3, the only
+   medium-severity attack found — **still planned**). While the default is
+   `True`, a file written by a previous release (suite 0, unauthenticated
+   header) can be used for a downgrade attack. Before the flip, rewrite your
+   legacy files (recipe in
+   [Finding and rewriting the old files](#finding-and-rewriting-the-old-files))
+   and use [strict mode](#strict-mode); after the flip, pass
+   `allow_legacy=True` explicitly where old files must stay readable. Watch
+   the release notes: this is the one change which can make a not-yet-rewritten
+   file refuse to open.
+
 ---
 
 ## For maintainers
@@ -344,4 +386,6 @@ to run on any other release, and a test file modeled on `test_compat_legacy.py`.
 - [ ] A cipher change keeps `_decrypt_suite_<n>` for every previous suite and
       the files of the previous suites still read (golden files).
 - [ ] `docs/FORMAT.md` and this file describe the change.
+- [ ] The planned hardening items of [AUDITS.md](AUDITS.md) which ship in this
+      release are implemented, documented above and in the release notes.
 - [ ] The release notes say which readers must be upgraded first.

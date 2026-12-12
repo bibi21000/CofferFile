@@ -37,14 +37,16 @@ def clean_level_or_option(level_or_option, mode='r'):
         return
     ret = {}
     if 'r' in mode:
-        for i in level_or_option:
-            if not isinstance(i, DParameter):
-                continue
-            ret[i] = level_or_option[i]
+        wanted = DParameter
     else:
-        for i in level_or_option:
-            if not isinstance(i, CParameter):
-                continue
+        wanted = CParameter
+    for i in level_or_option:
+        if not isinstance(i, (CParameter, DParameter)):
+            # A typo (a string key, an int...) used to be silently dropped:
+            # the option changed nothing and the user never knew.
+            raise TypeError(f"Invalid zstd option key: {i!r} "
+                f"(must be a pyzstd.{wanted.__name__} for mode {mode!r})")
+        if isinstance(i, wanted):
             ret[i] = level_or_option[i]
     if len(ret) == 0:
         return

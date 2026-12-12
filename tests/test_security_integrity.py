@@ -183,5 +183,5 @@ def test_invalid_key_error_does_not_echo_the_key(cipher, bad_key):
 def test_cryptor_factory(cipher):
     cls = cofferfile.EncryptFile.cryptor_factory(cipher.name)
     assert issubclass(cls, cofferfile.Cryptor)
-    with pytest.raises(IndexError):
+    with pytest.raises(ValueError):
         cofferfile.EncryptFile.cryptor_factory("does-not-exist")
