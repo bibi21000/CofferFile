@@ -12,7 +12,7 @@ Three independent things are versioned:
 | what                    | where stored            | written by default | read          |
 |-------------------------|-------------------------|--------------------|---------------|
 | chunk format (integrity of the sequence) | header word 1 of every chunk | `CURRENT_FORMAT_VERSION` (1) | all versions |
-| cipher suite (algorithm, nonce layout...) | header word 2 of every chunk | `Cryptor.SUITE_VERSION` (0) | all versions |
+| cipher suite (algorithm, nonce layout, header authentication...) | header word 2 of every chunk | `Cryptor.SUITE_VERSION` (1 for aes, fernet, nacl and tink) | all versions |
 | key derivation profile  | **nowhere** - your application keeps it | strongest profile | all profiles, `derive(profile=n)` |
 
 ---
@@ -25,6 +25,13 @@ Three independent things are versioned:
   number and the end of the file are authenticated. Truncated, reordered,
   duplicated or spliced files raise `IntegrityError` / `TruncatedError`
   instead of being read silently.
+* **The header of every chunk is now authenticated** (cipher suite 1, aes,
+  fernet, nacl and tink). The header (32 bytes) holds the chunk format version
+  and the cipher suite, and used to be readable *and writable* by anybody: a
+  chunk of a format 1 file could be relabelled as legacy (format 0), which
+  skips every check of the sequence, so chunks could then be removed or
+  reordered without error. Now a modified header fails the authentication and
+  raises `AuthenticationError`. See [How the header is authenticated](#how-the-header-is-authenticated).
 * **Every file written by an older release is still readable**, without any
   change in your code. When you write a file again it uses the new format.
 * **`derive()` is stronger by default**, so the same password and salt now give
@@ -33,14 +40,20 @@ Three independent things are versioned:
 ### Deployment order: readers first
 
 A release **without** format versions reads a format 1 file *without error*, but
-returns polluted data (26 extra bytes per chunk). So:
+returns polluted data (26 extra bytes per chunk). A release **with** format
+versions but without cipher suite 1 refuses the new files with
+`UnsupportedVersionError` ("newer release"). So:
 
 1. upgrade every program which **reads** the files;
 2. then upgrade the programs which **write** them.
 
 If you can not control the order, keep writing the old format meanwhile:
 `open(path, "wb", format_version=0, ...)`, and remove it when every reader is
-upgraded. `format_version=0` files have no protection against truncation.
+upgraded. `format_version=0` files have no protection against truncation. To also write
+the previous cipher suite, there is no option: upgrade the readers first.
+
+Files written with suite 1 are a little bigger with fernet and nacl (32 bytes per
+chunk, the copy of the header, see below); aes and tink have no overhead.
 
 ### Keys derived from a password
 
@@ -113,6 +126,25 @@ def rewrite(path, old_key, new_key=None, chunk=1 << 20):
 The same works with `aesfile.zstd`, `aesfile.tar` (extract and re-add the members),
 `fernetfile`, `naclfile`, `tinkfile`.
 
+### How the header is authenticated
+
+| cipher | how | cost |
+|--------|-----|------|
+| aes (OCB) | the header is the *associated data* of the cipher | none |
+| tink (AES-GCM) | the header is added to the associated data (`b"envelope_chunk" + header`) | none |
+| fernet | no associated data: a copy of the header is put at the start of the encrypted data, where the HMAC covers it, and the reader compares it with the header found next to the chunk | 32 bytes per chunk |
+| nacl (SecretBox) | same as fernet (Poly1305 covers the copy) | 32 bytes per chunk |
+
+The size word of the header is not part of it (it is not known before the data
+is encrypted, and a wrong size cuts the chunk at the wrong place, which fails
+the authentication anyway).
+
+Files written by the previous releases (suite 0) are still read, but their header
+**stays unauthenticated**: for them, the copy of the format version inside the
+data (format 1) is the only protection. **Rewrite them** (see above) to get the
+protection. A file deliberately written with `format_version=0` is
+authenticated too, but has no protection of the sequence.
+
 ### Strict mode
 
 Once all your files are rewritten, refuse the legacy format:
@@ -121,9 +153,11 @@ Once all your files are rewritten, refuse the legacy format:
 aesfile.open(path, "rb", aes_key=key, allow_legacy=False)   # LegacyFormatError on a v0 chunk
 ```
 
-This closes the downgrade attack described in [FORMAT.md](FORMAT.md): the header
-version word is not authenticated, and only this mode makes a chunk relabelled
-as legacy impossible to accept.
+With suite 1 files, a chunk relabelled as legacy is already refused
+(`AuthenticationError`) whatever `allow_legacy` is. The strict mode is still
+needed to refuse the files of the previous releases (their header is not
+authenticated, see the downgrade attack described in [FORMAT.md](FORMAT.md)) and
+the files written on purpose with `format_version=0`.
 
 ### New exceptions
 
@@ -136,9 +170,13 @@ raised before (so existing `except ValueError` / `except EOFError` still work):
 | `TruncatedError` | `IntegrityError`, `EOFError` | the file ends before the end-of-stream chunk |
 | `UnsupportedVersionError` | `ValueError` | file written by a **newer** release (unknown format, suite, flags, KDF profile) |
 | `LegacyFormatError` | `ValueError` | legacy chunk with `allow_legacy=False` |
+| `AuthenticationError` | `IntegrityError`, and the error of the crypto backend | a chunk fails authentication: wrong key, modified data or modified header (the two can not be told apart) |
+| `UnsafeExtractionError` | `RuntimeError` | `extract()` / `extractall()` of a tar on a Python without extraction filter (see below) |
 
-Errors of the crypto backends (`InvalidToken`, `CryptoError`, ...) are **not**
-wrapped: a bad key or a modified chunk still raises what it raised before.
+The errors of the crypto backends (`InvalidToken`, `CryptoError`, `TinkError`,
+`ValueError` of pycryptodome) are wrapped in `AuthenticationError`, which is
+**also an instance of the original error** (and its `__cause__`), so an existing
+`except InvalidToken` still works.
 
 ### Other behaviour changes in this release
 
@@ -149,7 +187,21 @@ wrapped: a bad key or a modified chunk still raises what it raised before.
   (`Cryptor(max_chunk_size=...)` to change the limit of a reader).
 * Writing no data now produces a readable file (one end-of-stream chunk).
 * `extractall()` of the tar classes uses `tarfile.data_filter` by default; for an
-  archive you trust, `extractall(path, filter="fully_trusted")`.
+  archive you trust, `extractall(path, filter="fully_trusted")`. On a Python
+  without extraction filter (before 3.9.17, 3.10.12, 3.11.4), `extract()` and
+  `extractall()` raise `UnsafeExtractionError` unless you pass `unsafe=True`
+  for an archive you trust.
+* New options of every `open()` and constructor: `atomic=True` (write to a
+  temporary file, renamed when closed), `verify_append` (default `True`: check
+  the key and the end of the file before appending), `permissions` (mode of the
+  created file, for example `0o600`) and `nofollow=True` (refuse a symbolic link).
+* An exception leaving a `with` block of a writer aborts the file (no
+  end-of-stream chunk), so a reader reports it as truncated instead of
+  accepting a partial file.
+* The `tar` classes of every cipher now honour `chunk_size` (it was replaced by
+  the default).
+* `TinkCryptor.derive()` accepts `normalize` and refuses an empty password, like
+  the other ciphers.
 
 ---
 
@@ -176,7 +228,9 @@ broken.
    against the `StreamState` and returns the data (raise `IntegrityError` on
    anything unexpected, `UnsupportedVersionError` for what only a newer release
    understands). Authenticated information goes **inside** the plaintext: the
-   32 bytes header is not authenticated.
+   32 bytes header is only authenticated by the ciphers of suite 1 (see
+   [How the header is authenticated](#how-the-header-is-authenticated)), and
+   a format must not rely on it: keep a copy of the version in the plaintext.
 2. Set `CURRENT_FORMAT_VERSION = 2`. That is the only change needed to write
    the new format everywhere; the readers dispatch on the version of each chunk.
 3. Do **not** touch `LegacyChunkFormat` and `V1ChunkFormat`. They are needed to
@@ -200,14 +254,17 @@ broken.
 
    ```python
    class AesCryptor(Cryptor):
-       SUITE_VERSION = 1                        # was 0
+       SUITE_VERSION = 2                        # was 1
 
        def _encrypt(self, chunk): ...           # new algorithm
        def _decrypt(self, chunk): ...           # new algorithm
 
-       def _decrypt_suite_0(self, chunk):       # the code which was _decrypt
+       def _decrypt_suite_1(self, chunk):       # the code which was _decrypt
            ...
    ```
+
+   This is how aes, fernet, nacl and tink went from suite 0 to suite 1 (header
+   authentication): `_decrypt_suite_0` is the code of the previous releases.
 2. New files carry `suite_version = 1` in the header of every chunk; old files
    (0) are routed to `_decrypt_suite_0`; an unknown suite raises
    `UnsupportedVersionError`. A wrong suite word can not give wrong data: the
@@ -215,6 +272,36 @@ broken.
 3. Tests: reuse `SuiteOne` in `tests/test_versioning.py` as the model, add a
    golden file for the old suite (the existing `fixtures/legacy_v0` ones already
    are suite 0), and keep `test_real_ciphers_declare_their_suite` in step.
+
+### Authenticate the header in a new cipher
+
+The header of a chunk is passed to the cipher as `aad` (`Cryptor.header_aad(format_version, suite)`:
+the 32 bytes header with the size set to 0). A cipher opts in by setting
+`AAD_SUITE` to the first suite which authenticates it:
+
+```python
+class MyCryptor(Cryptor):
+    SUITE_VERSION = 1
+    AAD_SUITE = 1                                # suites >= 1 bind the header
+
+    def _encrypt_aad(self, chunk, aad): ...      # AEAD: aad = associated data
+    def _decrypt_aad(self, chunk, aad): ...
+
+    def _decrypt_suite_0(self, chunk): ...       # without header, for old files
+```
+
+`_encrypt` / `_decrypt` stay the suite 0 implementation (used when no `aad` is
+given). With an AEAD, pass `aad` as the associated data. Without associated data
+(Fernet, SecretBox), encrypt `aad + chunk`, and on decrypt compare the first
+bytes with `aad` in constant time and raise the backend authentication error if
+they differ (see `fernetfile` and `naclfile`). A cipher without `AAD_SUITE`
+(`None`, the default) keeps an unauthenticated header.
+
+Tests: `tests/test_header_aad.py` (toy AEAD) shows the attacks to cover: every
+header relabelled as legacy, a removed or reordered chunk with relabelled
+headers, a relabelled suite, a modified size, and `verify_tail`. Add the cipher
+to the lists of `test_real_ciphers_declare_their_suite`,
+`test_current_file_header` and `test_current_files_can_not_be_read_as_legacy_by_a_downgrade`.
 
 If the key format changes (e.g. a new key length), validate it in the cryptor's
 `__init__` (before any file is opened) and keep accepting the old ones.
@@ -254,5 +341,7 @@ to run on any other release, and a test file modeled on `test_compat_legacy.py`.
       `KDF_PROFILES`, `_decrypt_suite_*`).
 - [ ] `pytest tests` is green, including `test_compat_legacy.py` and `test_kdf.py`.
 - [ ] Golden files of the new version were added.
+- [ ] A cipher change keeps `_decrypt_suite_<n>` for every previous suite and
+      the files of the previous suites still read (golden files).
 - [ ] `docs/FORMAT.md` and this file describe the change.
 - [ ] The release notes say which readers must be upgraded first.
