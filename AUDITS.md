@@ -6,6 +6,14 @@ Each report is versioned and dated; new reports are appended below the last
 one (or replace it after a major rework), so that reports can be archived and
 compared over time.
 
+Each project of the family carries its own report:
+[AesFile](https://github.com/bibi21000/AesFile/blob/main/AUDITS.md) ·
+[FernetFile](https://github.com/bibi21000/FernetFile/blob/main/AUDITS.md) ·
+[NaclFile](https://github.com/bibi21000/NaclFile/blob/main/AUDITS.md) ·
+[TinkFile](https://github.com/bibi21000/TinkFile/blob/main/AUDITS.md).
+Findings of the shared engine that also apply to a wrapper are referenced
+across reports by the engine's finding IDs (F-n).
+
 ---
 
 ## Report v1.0 — 2026-12-12
@@ -164,24 +172,33 @@ changes.
 5. **F-6/F-8** — error-message and parameter-validation cleanups.
 6. **F-7/F-9/F-10/F-12** — documentation notes and test hygiene.
 
-### 8. Companion projects (summary; full report lives here)
+### 8. Companion projects (each has its own report)
 
 The four wrappers are thin and share CofferFile's hardened engine; their
-specific code was reviewed line by line:
+specific code was reviewed line by line. Each project now carries its own
+versioned report, kept in its repository:
 
-* **AesFile** — AES-OCB per chunk, 15-byte random nonce per chunk (fresh
-  CSPRNG nonce: no reuse), header authenticated as OCB associated data since
-  suite 1, key length validated (16/24/32) in the constructor before any file
-  is opened, scrypt KDF with versioned profiles. No issue found beyond F-1/F-2.
-* **FernetFile** — Fernet per chunk; suite 1 authenticates the chunk header
-  by embedding a copy in the plaintext with a constant-time comparison.
-  Timestamp metadata leak: F-7. Argon2id KDF with versioned profiles.
-* **NaclFile** — SecretBox (XSalsa20-Poly1305) per chunk; same suite-1 header
-  binding; argon2i/argon2id KDF with frozen libsodium-shaped profiles and a
-  sensible algo-switch fallback. No issue found beyond F-1/F-2.
-* **TinkFile** — AES-256-GCM through Tink with a RAW output prefix and
-  associated data for the header; scrypt-derived JSON keyset. Heavy but
-  sound; stale test skips (F-12).
+* **[AesFile/AUDITS.md](https://github.com/bibi21000/AesFile/blob/main/AUDITS.md)** —
+  AES-OCB per chunk, 15-byte random nonce per chunk (fresh CSPRNG nonce: no
+  reuse), header authenticated as OCB associated data since suite 1, key
+  length validated (16/24/32) in the constructor before any file is opened,
+  scrypt KDF with versioned profiles. Project-specific: the bandit B413
+  finding on `Crypto.Random` (false positive to be silenced, A-1).
+* **[FernetFile/AUDITS.md](https://github.com/bibi21000/FernetFile/blob/main/AUDITS.md)** —
+  Fernet per chunk; suite 1 authenticates the chunk header by embedding a
+  copy in the plaintext with a constant-time comparison. Argon2id KDF with
+  versioned profiles. Project-specific: the clear-text per-chunk timestamps
+  of the Fernet format (F-7).
+* **[NaclFile/AUDITS.md](https://github.com/bibi21000/NaclFile/blob/main/AUDITS.md)** —
+  SecretBox (XSalsa20-Poly1305) per chunk; same suite-1 header binding;
+  argon2i/argon2id KDF with frozen libsodium-shaped profiles and a sensible
+  algo-switch fallback. The strictest wrapper: libsodium's exactly-16-byte
+  salt rule neutralizes F-1. Project-specific: the 512 MiB default KDF cost
+  (N-1, operational).
+* **[TinkFile/AUDITS.md](https://github.com/bibi21000/TinkFile/blob/main/AUDITS.md)** —
+  AES-256-GCM through Tink with a RAW output prefix and associated data for
+  the header; scrypt-derived JSON keyset. Heavy but sound; stale test skips
+  (F-12, fixed); non-string key surfaces as `AttributeError` (T-1).
 
 ### 9. Reproduction commands
 
