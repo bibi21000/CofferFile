@@ -203,6 +203,40 @@ The errors of the crypto backends (`InvalidToken`, `CryptoError`, `TinkError`,
 * `TinkCryptor.derive()` accepts `normalize` and refuses an empty password, like
   the other ciphers.
 
+### Planned hardening (security audit of 2026-12)
+
+The full report lives in [AUDITS.md](AUDITS.md). The changes below are planned
+for a next release and **not implemented yet**; this section is here so you can
+prepare. None of them touches the file format or the frozen KDF profiles: old
+files and old keys stay readable.
+
+1. **New files will default to mode 0600** (finding F-5). Today a new file
+   inherits the process umask, which is usually 0644: encrypted data readable
+   by group and others. The default mode of the created file will become
+   `0o600`; pass `permissions=` explicitly if your use case really needs
+   group/other access. Existing files are never touched, and this needs no
+   deployment order.
+2. **`allow_legacy=False` will become the default** (finding F-3, the only
+   medium-severity attack found). While the default is `True`, a file written
+   by a previous release (suite 0, unauthenticated header) can be used for a
+   downgrade attack. Before the flip, rewrite your legacy files (recipe in
+   [Finding and rewriting the old files](#finding-and-rewriting-the-old-files))
+   and use [strict mode](#strict-mode); after the flip, pass
+   `allow_legacy=True` explicitly where old files must stay readable. Watch
+   the release notes: this is the one change which can make a not-yet-rewritten
+   file refuse to open.
+3. **`derive()` will validate its inputs** (findings F-1 and F-2). An empty or
+   too-short caller salt will be refused instead of being accepted (a random
+   per-derivation salt or a full-length salt is expected), and cost overrides
+   below a floor will be refused instead of silently deriving a weak key. If
+   you call `derive()` with explicit arguments, check today that your salt has
+   the profile `salt_len` and that your costs are not artificially low; the
+   known-answer tests of `tests/test_kdf.py` keep every profile stable.
+4. **Cleaner error paths** (findings F-6 and F-8). An unknown cryptor name, a
+   missing filename/fileobj and an out-of-range `write_buffer_size` will raise
+   explicit errors instead of `IndexError` or `FileNotFoundError: ''`. Only
+   code catching those builtins by accident is affected.
+
 ---
 
 ## For maintainers
@@ -344,4 +378,6 @@ to run on any other release, and a test file modeled on `test_compat_legacy.py`.
 - [ ] A cipher change keeps `_decrypt_suite_<n>` for every previous suite and
       the files of the previous suites still read (golden files).
 - [ ] `docs/FORMAT.md` and this file describe the change.
+- [ ] The planned hardening items of [AUDITS.md](AUDITS.md) which ship in this
+      release are implemented, documented above and in the release notes.
 - [ ] The release notes say which readers must be upgraded first.
