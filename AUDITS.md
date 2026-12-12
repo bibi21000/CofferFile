@@ -1,18 +1,401 @@
 # AUDITS — Security & Robustness audit reports for CofferFile
 
-This file accumulates the security and robustness audits of the CofferFile
-family of libraries (CofferFile, AesFile, FernetFile, NaclFile, TinkFile).
-Each report is versioned and dated; new reports are appended below the last
-one (or replace it after a major rework), so that reports can be archived and
+This file accumulates the security and robustness audits of the CofferFile family
+of libraries (CofferFile, AesFile, FernetFile, NaclFile, TinkFile). Reports are
+versioned and dated; **the newest report comes first** and older ones are kept
+unmodified below it, so that reports from different auditors can be archived and
 compared over time.
 
-Each project of the family carries its own report:
-[AesFile](https://github.com/bibi21000/AesFile/blob/main/AUDITS.md) ·
+Each project of the family carries its own reports:
+[AesFile](https://github.com/bibi21000/AesFile/blob/main/AUDITS.md) · [FernetFile](https://github.com/bibi21000/FernetFile/blob/main/AUDITS.md) · [NaclFile](https://github.com/bibi21000/NaclFile/blob/main/AUDITS.md) · [TinkFile](https://github.com/bibi21000/TinkFile/blob/main/AUDITS.md).
+Findings of the shared engine that also apply to a wrapper are referenced across
+reports by the engine's finding IDs (`F-n` for report v1.0, `v2-C-n` for report v2.0).
+
+| Report | Date | Auditor | Agent / version |
+|---|---|---|---|
+| **v2.0** (below, first) | 2026-12-12 | Claude (Anthropic) | Claude Sonnet 5.5 (`claude-sonnet-5-5`) |
+| v1.0 ([archived](#archived-report-v10--2026-12-12-mistral-ai)) | 2026-12-12 | Vibe Code (Mistral AI) | `zai-glm-5-3-flash-vibe-free` |
+
+---
+
+## Report v2.0 — 2026-12-12
+
+| Field | Value |
+|---|---|
+| **Report version** | 2.0 (independent second audit; supersedes nothing — v1.0 is kept below as an archive) |
+| **Date** | 2026-12-12 (UTC) |
+| **Auditor** | Claude — AI assistant by Anthropic |
+| **Agent / model version** | Claude Sonnet 5.5 (`claude-sonnet-5-5`) |
+| **Audited repository** | https://github.com/bibi21000/CofferFile — commit `201b99d`, branch `main` (HEAD, **unreleased**: see v2-C-6) |
+| **Package version** | `cofferfile` 1.0.1 (same number as the PyPI release, which does **not** contain the audited code) |
+| **Companion repositories audited** | AesFile `c12d51d`, FernetFile `d4e0e51`, NaclFile `dd251d8`, TinkFile `e2a5c33` (all `main`) |
+| **Scope** | `cofferfile/` (2 043 LOC), the four wrappers (1 722 LOC incl. their `tar`/`zstd` layers), packaging, CI workflows, `FORMAT.md`/`SECURITY.md`, test suites; published PyPI sdists compared with HEAD |
+| **Threat model** | (1) an attacker who can modify, truncate, splice or provide an encrypted file without the key; (2) a caller passing hostile or mistyped parameters; (3) resource exhaustion through hostile files; (4) a local attacker on a shared directory (symlinks, races); (5) supply chain / release hygiene |
+| **Previous report** | v1.0 — 2026-12-12 — Vibe Code (`zai-glm-5-3-flash-vibe-free`, Mistral AI), kept unmodified at the end of this file |
+
+### 1. Executive summary
+
+**Verdict: no critical or high vulnerability. The cryptographic core is solid and
+the framing is better than most hand-rolled file formats.** I could not make any
+mutation of an encrypted file return a different plaintext: **27 016 exhaustive
+single-bit mutations** (every bit of a 5-chunk file, 4 ciphers), **24 000 random
+multi-byte mutations**, **truncation at every byte offset**, and **120 000
+structured hostile inputs** produced either a clean, typed error or the original
+data (the only accepted mutations are in the unauthenticated reserved header words,
+already known as F-4, plus 2–3 non-canonical base64 bits of Fernet tokens). The
+reader also matched `gzip.GzipFile` on 7 200 random read/seek/tell operations.
+
+The audit confirms **13 findings: 0 critical, 0 high, 2 medium, 6 low, 5 info**
+(engine), and 12 more in the wrappers (see their reports; one of them, **v2-A-1**,
+is medium). Highlights:
+
+* **v2-C-6 (Medium, release):** the published `cofferfile` 1.0.1 and all four
+  published wrappers contain **none** of the hardening of the last days (no header
+  authentication, no private default permissions, no salt validation, no `atomic`,
+  no `verify_tail`), yet the repositories carry the same version numbers. What
+  `pip install` gives is **not what was audited** (nor what v1.0 audited).
+* **v2-C-1 (Medium, refines v1 F-3):** the legacy *downgrade* is real but its scope
+  was misdescribed: **AES and Tink are immune** (header bound as AEAD associated
+  data — verified, even with `allow_legacy=True`); **Fernet and NaCl are not**:
+  rewriting both header words to `0` makes the reader accept the file as legacy,
+  without any sequence check (chunks can be dropped, reordered or imported from
+  another file with the same key). A 6-line fix is prototyped and validated below.
+* **v2-A-1 (Medium, AesFile):** `AesFile` keeps a *reference* to a `bytearray` key.
+  A caller that wipes its buffer after opening the file silently gets a file
+  encrypted with an **all-zero key** (reproduced).
+* v1's F-2 is only **partially** fixed: floors exist for scrypt (at a very low
+  value, `N ≥ 2¹⁰`) but not for the argon2id paths of FernetFile / NaclFile
+  (1 pass / 8 KiB derive in ~1 ms) — v2-C-3.
+* The wrappers cannot configure `max_chunk_size`, the cap on an *unauthenticated*
+  allocation: one hostile 60 MiB chunk costs **240 MiB** of RAM (AES, 4.0×) —
+  v2-C-2.
+
+| Severity | Engine | Wrappers | Status |
+|---|---|---|---|
+| Critical / High | 0 | 0 | — |
+| Medium | 2 (v2-C-1, v2-C-6) | 1 (v2-A-1) | all open |
+| Low | 6 (v2-C-2, -3, -4, -5, -7, -10) | 1 (v2-F-3 = v1 F-7) | open |
+| Info | 5 (v2-C-8, -9, -11, -12, -13) | 10 | open / documentation |
+
+The code was **not modified** by this audit (only tests and this report were added).
+Open findings are pinned by `xfail(strict=True)` tests that will tell you when they
+are fixed.
+
+### 2. All v2 findings, all projects
+
+| ID | Project | Severity | One line |
+|---|---|---|---|
+| v2-C-1 | Engine → FernetFile, NaclFile | **Medium** | Suite-0 downgrade `(0,0)` accepted: no sequence protection (AES/Tink immune) |
+| v2-C-6 | All | **Medium** | Published packages lack all the hardening; versions unchanged; no `cofferfile>=` bound |
+| v2-A-1 | AesFile | **Medium** | `bytearray`/`memoryview` key aliased: wiping it ⇒ zero-key encryption |
+| v2-C-2 | All | Low | `max_chunk_size` unreachable from the wrappers; 4× RAM amplification (measured) |
+| v2-C-3 | Engine, Fernet, Nacl | Low | KDF floors too weak / absent for argon2 (v1 F-2 only partial) |
+| v2-C-4 | Engine | Low | Whole streams of other files can be spliced / reordered (documented only in part) |
+| v2-C-5 | Engine | Low | `atomic=True` fails for valid destination names longer than 241 bytes |
+| v2-C-7 | Repos | Low | `SECURITY.md` is the unedited template; CI actions not SHA-pinned; CI installs siblings from git HEAD |
+| v2-C-10 | Engine | Low | Write-mode `seek()` returns a stale position; forward seek is a disk-fill primitive |
+| v2-F-3 | FernetFile | Low | Per-chunk write timestamps in clear (= v1 F-7, re-verified, documented) |
+| v2-C-8 | Engine | Info | Default `open` follows symlinks (`nofollow=False`) |
+| v2-C-9 | Engine | Info | No writer locking (detected, not silent); GC-without-`close()` outcome is non-deterministic |
+| v2-C-11 | Docs | Info | `FORMAT.md` omits cipher suite 1; dangling doc references; downgrade statement inaccurate |
+| v2-C-12 | Engine | Info | Safe tar extraction relies on the interpreter's patch level (CVE-2025-4517 family) |
+| v2-C-13 | Design | Info | Reserved words (F-4), no key commitment, random-nonce budget, EOL Pythons declared |
+| v2-A-2/3 | AesFile | Info | `derive(key_len=20)` unusable key; `auth_errors=(ValueError,)` is broad |
+| v2-F-1/2 | FernetFile | Info | Fernet = AES-128-CBC (128-bit ceiling); base64 malleability |
+| v2-N-1/2/3 | NaclFile | Info | Salt types differ from engine; `key_len=16` unusable; copy-pasted docstring |
+| v2-T-1/2/3 | TinkFile | Info | GCM nonce budget; any AEAD keyset accepted; cleartext keyset in memory |
+
+Per-project details: [AesFile](https://github.com/bibi21000/AesFile/blob/main/AUDITS.md) ·
 [FernetFile](https://github.com/bibi21000/FernetFile/blob/main/AUDITS.md) ·
 [NaclFile](https://github.com/bibi21000/NaclFile/blob/main/AUDITS.md) ·
 [TinkFile](https://github.com/bibi21000/TinkFile/blob/main/AUDITS.md).
-Findings of the shared engine that also apply to a wrapper are referenced
-across reports by the engine's finding IDs (F-n).
+
+### 3. Method and environment
+
+* Full read of every module of the engine and of the four wrappers (including
+  their `zstd.py` / `tar.py` layers), `FORMAT.md`, `UPGRADING.md`, CI definitions
+  (GitHub Actions, CircleCI), `pyproject.toml` files, and the git history
+  (full clone, secret scan with `detect-secrets` + pattern grep: **no secret**; the
+  hits are KDF known-answer vectors in tests).
+* **Differential release check:** the PyPI sdists (`cofferfile` 1.0.1, `aesfile`
+  1.0.0, `fernetfile` 1.0.1, `naclfile` 1.0.1, `tinkfile` 1.0.1) were downloaded
+  and compared with HEAD; a HEAD wrapper was also run against the PyPI engine.
+* **Exhaustive / statistical adversarial testing, all four ciphers:** every bit of
+  a multi-chunk file flipped; random multi-byte corruption (24 000 cases);
+  truncation at every offset; chunk removal / duplication / reordering; trailing
+  garbage of 1…100 bytes; header rewrites of every (format, suite) combination;
+  120 000 structured hostile files (random headers/payloads, mutated, spliced);
+  hostile-chunk memory measurements (`tracemalloc`); 7 200 model-based
+  operations against `gzip.GzipFile` (random write patterns, chunk sizes
+  1…100, read/seek/tell/readline).
+* File-system behaviour: umask, symlinks (default / `nofollow` / `atomic`),
+  concurrent appenders, GC without `close()`, destination-name length, directory
+  destination, huge forward seeks.
+* Static analysis and dependencies: `ruff` (packages clean), `bandit` (1 low:
+  B101 `assert` on a module constant, `cofferfile/__init__.py:63`; wrappers clean),
+  `pip-audit` (no advisory on the crypto stack; the 12 advisories are in the
+  sandbox's own `pip`, unrelated).
+* Environment: Python 3.12.3 (Linux); `pycryptodome` 4.7.0, `cryptography` 51.0.1,
+  `PyNaCl` 1.6.2, `tink` 1.16.1, `pyzstd` 0.20.1.
+* Every finding below was reproduced before being written down. The PoC outputs
+  are summarised in the *Evidence* column; nothing is reported from reading alone.
+
+### 4. Design review — what holds up (verified, not assumed)
+
+* **Integrity of a stream.** No single-bit mutation, no truncation point, no
+  chunk removal/duplication/swap ever yielded other data than the original (see
+  numbers above). Typed errors only (`TruncatedError`, `IntegrityError`,
+  `AuthenticationError`, `UnsupportedVersionError`, `ValueError` for size abuse).
+* **Hostile input hygiene.** 120 000 structured hostile files: **zero** unexpected
+  exception types (no `IndexError`, `struct.error`, `OverflowError`, `MemoryError`).
+  A header announcing 60 MiB with no data is rejected in 3 ms (nothing buffered
+  beyond what the attacker actually sends).
+* **AEAD header binding (AES, Tink).** Any rewrite of the format/suite words fails
+  authentication, with the default `allow_legacy=True` as well.
+* **Nonces.** AES-OCB 120-bit random nonce, NaCl 192-bit, Fernet 128-bit IV,
+  Tink 96-bit; verified distinct for 20 chunks; stream ids from `os.urandom`.
+* **File handling.** New files are `0600` whatever the umask (verified with
+  `umask 000`, plain and `atomic`); an existing file keeps its mode; a bad key
+  never truncates an existing file; `nofollow=True` refuses symlinks and
+  `atomic=True` replaces the *link*, never its target; an aborted write leaves
+  the file unsealed (readers get `TruncatedError`); `atomic` leaves no temp file
+  on failure.
+* **Secret hygiene.** No key material in exception messages or `repr()` (checked
+  for all four backends, including malformed keysets/keys).
+* **Reader semantics.** Behaves like `gzip.GzipFile` (0 mismatch / 7 200 ops),
+  including a reader that returns 1 byte per `read()`.
+* **Expansion bound.** The largest writable chunk (`MAX_CHUNK_SIZE // 2`) fits the
+  64 MiB cap for every cipher (Fernet worst case: 44.7 MB, measured).
+
+### 5. Findings
+
+Severity: **Medium** = fix before the next release; **Low** = fix when convenient;
+**Info** = limitation, documentation or design note.
+
+#### v2-C-1 — Medium — Suite-0 downgrade accepted on Fernet and NaCl (refines v1 F-3)
+*Where:* `Cryptor._decrypt_suite`, `FernetCryptor._decrypt_suite_0`, `NaclCryptor._decrypt_suite_0`.
+*What:* the format/suite words are unauthenticated. AES and Tink bind them as
+associated data. Fernet and NaCl bind them by embedding a **copy** of the header in
+the plaintext and comparing it — but only on the suite ≥ 1 path. Rewriting **both**
+words of every chunk to `(0, 0)` selects the suite-0 path (no comparison) and the
+legacy chunk format (no sequence checks). With the default `allow_legacy=True` the
+file is accepted and each chunk comes out with a 58-byte inner header prepended.
+*Evidence (all 4 ciphers × `(0,1)`, `(1,0)`, `(0,0)` × `allow_legacy` on/off):*
+AES and Tink → `AuthenticationError` for all six combinations; Fernet and NaCl →
+rejected for `(0,1)` and `(1,0)`, **accepted for `(0,0)`**; with 3 chunks removed
+(incl. the end marker) the forged file is still accepted (366 bytes returned).
+With `allow_legacy=False` all combinations are refused.
+*Impact:* removal, reordering, duplication, truncation, and import of chunks from any
+other file under the same key, at the price of ~58 bytes of junk per chunk (visible
+to strict parsers; invisible to a lenient line-oriented reader). v1 F-3 described a
+generic engine issue ("flip the version word to 0"); that single-word flip is **not**
+exploitable on any cipher, and AES/Tink are not affected at all.
+*Fix (prototyped, not applied):* in `_decrypt_suite_0` of Fernet and NaCl reject a
+plaintext that starts with the 32-byte header copy of a suite-1 chunk
+(`Cryptor.header_aad(1, 1)`): a genuine legacy plaintext never starts with
+`00 00 00 00 01 00 00 00 01 00 00 00 …`. Validated by monkeypatch: the forged files
+raise `IntegrityError`, genuine suite-1 files still read, and **all 12 golden legacy
+files of Fernet/NaCl written by the original release still read**. Also keep v1's
+recommendation (rewrite helper, `allow_legacy=False` as the future read default).
+*Tests:* `test_downgrade_00_*`, `test_forged_removal_after_downgrade_*` (xfail strict).
+
+#### v2-C-6 — Medium (release) — The published packages are not the audited code
+*Evidence:* the PyPI sdists `cofferfile` 1.0.1 (1 478 LOC vs 2 043 at HEAD),
+`aesfile` 1.0.0, `fernetfile` 1.0.1, `naclfile` 1.0.1, `tinkfile` 1.0.1 contain
+**no** `AAD_SUITE` (header authentication), `_derive_salt`, `_check_scrypt_costs`,
+`0o600` default, `atomic`, `verify_append`/`verify_tail`. The repositories carry the
+same version numbers (tags `v1.0.1`, `v1.0.0`). A HEAD wrapper on the PyPI engine
+fails at import (`ImportError: cannot import name 'AuthenticationError'`) — it fails
+closed, but cryptically. The wrappers declare `"cofferfile"` with **no lower bound**
+and `pycryptodome` / `PyNaCl` unbounded.
+*Impact:* every security statement of v1.0 and of this report holds for `main`, not
+for what users install; users of the released versions have no header
+authentication, world-readable-by-umask files and unvalidated salts.
+*Fix:* bump (`cofferfile` 1.1.0, wrappers 1.1.0), require `cofferfile>=1.1.0` in the
+wrappers, release, and state in the README which version carries which protection.
+
+#### v2-A-1 — Medium (AesFile) — see the AesFile report.
+
+#### v2-C-2 — Low — The cap on an unauthenticated chunk cannot be configured from the wrappers
+`MAX_CHUNK_SIZE` is 64 MiB; a reader buffers a chunk *before* it can authenticate it.
+*Measured peak memory for one hostile chunk of N bytes actually present in the file:*
+AES 60 MiB → **240 MiB (4.0×)**, Fernet 60 MiB → 125 MiB (2.1×). `max_chunk_size`
+exists in the engine, but `AesFile`, `FernetFile`, `NaclFile`, `TinkFile`, their
+`open()`, and the `tar`/`zstd` layers all reject it (`TypeError`, 4/4 verified).
+*Fix:* expose `max_chunk_size` (and consider a lower default for readers, e.g. 4–8
+MiB, with the writer limit unchanged). *Tests:* `test_max_chunk_size_is_reachable_*` (xfail).
+
+#### v2-C-3 — Low — KDF cost floors are too low / absent (v1 F-2 only partially fixed)
+scrypt floor is `N ≥ 2¹⁰` (1 MiB, 8 ms), 128× below the OWASP minimum (`2¹⁷`) and 16×
+below the oldest frozen profile; FernetFile and NaclFile have **no** project floor:
+`iterations=1, lanes=1, memory_cost=8` (8 KiB) derives a key in 1–3 ms; NaCl accepts
+`ops=1, mem=8192`. The backends' own floors are the only guard. *Fix:* a floor equal
+to the weakest frozen profile of each cipher (or an explicit `allow_weak=True`
+escape hatch for tests). *Tests:* default profiles checked against OWASP minima
+(pass); floors pinned as characterization.
+
+#### v2-C-4 — Low — Whole streams of other files can be spliced and reordered
+`FORMAT.md` documents that a whole stream can be *removed* or *replayed*. Not
+documented: a stream from **another file written with the same key** can be inserted
+(`A+B` accepted), and streams can be **reordered** (`B+A`); equivalently two files in a
+directory can be swapped undetectably. Verified on all four ciphers. Inherent to
+self-contained streams. *Fix:* document it; optionally accept a caller `context`
+(filename, record id) mixed into the header associated data. *Test:* characterization.
+
+#### v2-C-5 — Low — `atomic=True` rejects valid long destination names
+The temporary file is named `.<basename>.<8 chars>.tmp` (+14 bytes), so a destination
+of 242…255 bytes works with `atomic=False` and fails with `ENAMETOOLONG` with
+`atomic=True` (first failing length: 242, verified). Also, a directory as destination
+is only detected at `close()`, after all the data was written (no temp file is left).
+*Fix:* fixed short temp prefix (`.coffer-XXXXXXXX.tmp`). *Test:* xfail strict.
+
+#### v2-C-7 — Low — Repository / CI hygiene
+* `SECURITY.md` is the **unedited GitHub template** in all five repositories:
+  fictitious supported versions (5.1.x, 4.0.x) and an empty "Reporting a
+  vulnerability" section — there is no private reporting channel. (FernetFile's carries the F-7 note.)
+* GitHub Actions are pinned by mutable tag (`@v4`, `@v5`, `pypa/gh-action-pypi-publish@release/v1`),
+  no `dependabot.yml`; the PyPI job correctly uses OIDC trusted publishing and a
+  protected `pypi` environment.
+* CircleCI installs the siblings from git HEAD unpinned
+  (`pip install fernetfile@git+https://github.com/...`, also `PyCoffer`): a green build
+  proves nothing about a given release; unused publishing jobs expect long-lived
+  `TWINE_*` secrets.
+* `pyproject` `Changelog` URL points to `blob/master/` (branch is `main`).
+
+#### v2-C-10 — Low — Write-mode `seek()`
+`seek(10)` after 2 written bytes returns **2** (`self.offset` counts flushed bytes
+only) while `tell()` returns 10; and a forward seek writes that many zero bytes
+(5 MiB verified), so a caller-controlled offset fills the disk (as `gzip` does).
+*Tests:* xfail strict (return value) + characterization.
+
+#### Info items
+* **v2-C-8 — default `open` follows symlinks.** `nofollow=False`, `atomic=False` by
+  default: in a world-writable directory an attacker's symlink gets its target
+  truncated (verified, victim overwritten). `nofollow=True` / `atomic=True` are safe
+  (verified). Document or change the default for `'w'`.
+* **v2-C-9 — no writer locking; GC.** Two appenders on one file interleave their
+  chunks: **detected** at read time (`IntegrityError`), never silent. A writer dropped
+  without `close()` is sealed or left truncated depending on the finalisation order
+  (observed both) — never corrupt. (v1 F-9, the append TOCTOU, is still not in `SECURITY.md`.)
+* **v2-C-11 — `FORMAT.md`.** Says the suite is "0 so far" and describes only suite-0
+  payloads: suite 1 (AES-OCB AD = `header_aad`; Fernet/NaCl: 32-byte header copy
+  prefix; Tink AD = `b'envelope_chunk' ‖ header_aad`) is undocumented, so a second
+  implementation cannot read current files. Its downgrade paragraph ("data comes out
+  visibly corrupted") is wrong for AES/Tink (rejected) and incomplete for Fernet/NaCl
+  (v2-C-1). Docstrings cite `docs/SECURITY_NOTES.md` (does not exist) and
+  `docs/UPGRADING.md` (the file is at the repository root).
+* **v2-C-12 — tar extraction safety depends on the Python patch level.** The mixin
+  only checks that `tarfile.data_filter` exists. `filter="data"` was bypassable
+  (CVE-2025-4517, -4330, -4138, -4435, CVE-2024-12718) before the fixes shipped in
+  3.12.11 / 3.13.4 and their backports to 3.9–3.11. Impact is reduced (the archive is
+  authenticated: the attacker needs the key), but a key holder is not necessarily
+  trusted. Document a minimum patched Python; consider a runtime warning.
+* **v2-C-13 — design notes.** (a) The 5 reserved words are unauthenticated: 100 % of
+  the 800 bit flips per file in them are accepted (F-4 confirmed). (b) None of the
+  AEADs is key-committing (partitioning-oracle attacks matter only if a service
+  reveals whether a ciphertext decrypts under a *password*-derived key). (c)
+  Random-nonce budgets: negligible for OCB/XSalsa20/Fernet; **Tink AES-GCM (96-bit
+  random nonce) must stay below 2³² chunks per key** (≈ 2³¹ small files; see v2-T-1).
+  (d) Python 3.9 (EOL Oct 2025) and 3.10 (EOL Oct 2026) are still declared supported.
+  (e) An absurdly small `chunk_size` is accepted: 87×–197× size amplification at
+  `chunk_size=1` (measured).
+
+### 6. Re-verification of the v1.0 report
+
+| v1 ID | Verdict of this audit |
+|---|---|
+| F-1 salt validation | **Confirmed fixed** in engine, AesFile, FernetFile, TinkFile; NaclFile relies on libsodium (exactly 16 bytes) but does not share the helper (v2-N-1) |
+| F-2 KDF floors | **Partially fixed**: scrypt only, floor very low; argon2 paths unchanged → v2-C-3 |
+| F-3 legacy downgrade | **Scope corrected**: not exploitable on AES/Tink; exploitable on Fernet/NaCl only with both words rewritten → v2-C-1 |
+| F-4 reserved words | Confirmed (exhaustively) |
+| F-5 file permissions | **Confirmed fixed** (`0600` under umask 000, plain and atomic; existing mode kept) |
+| F-6, F-8, F-10 | Confirmed fixed (behaviour covered by existing tests, all green) |
+| F-7 Fernet timestamps | Confirmed: decoded timestamp equals the write time (delta 0 s) |
+| F-9 append TOCTOU | Still not documented (SECURITY.md is the template) |
+| F-11, F-13 | Unchanged |
+| F-12 stale TinkFile skips | Confirmed fixed (0 skips) |
+| "1 low bandit (documented `#nosec`)" | Today bandit reports B101 (`assert` on `META_STRUCT.size`, harmless) |
+
+### 7. Tests added by this audit
+
+`tests/test_audit_boundaries.py` (CofferFile, runs against every installed cipher)
+and one `tests/test_audit_boundaries.py` per wrapper. They cover: chunk-count and
+round-trip at every multiple of `chunk_size` ±1 (including `0` and `1`); truncation
+at **every** offset; trailing garbage at the 32-byte header boundary; two bit flips
+of every byte; random multi-byte corruption; hostile-file exception whitelist; a
+reader returning 1 byte per read; read sizes and seeks around chunk boundaries;
+every downgrade combination; stream splice/reorder; symlink policy, abort, GC,
+concurrent appenders, write-mode seek; `atomic` name-length boundary; KDF salt
+boundary for **every frozen profile**, empty/typed passwords, Unicode normalization,
+default-profile OWASP guard; per-cipher key-length boundaries; key aliasing; zstd
+and tar layers (empty, `size == chunk_size ± 1`, truncated, path traversal); cipher
+specifics (timestamps, base64 malleability, nonce freshness, Tink keyset rules).
+
+| Project | New tests | Suite after the change |
+|---|---|---|
+| CofferFile | 229 collected in the new file (208 pass, 4 skip, 17 xfail) | 1 205 passed, 237 skipped, 18 xfailed |
+| AesFile | 65 (63 + 2 xfail) | 245 passed, 2 xfailed |
+| FernetFile | 50 (47 + 3 xfail) | 150 passed, 3 xfailed |
+| NaclFile | 58 (55 + 3 xfail) | 214 passed, 3 xfailed |
+| TinkFile | 49 (48 + 1 xfail) | 130 passed, 1 xfailed |
+
+The `xfail(strict=True)` tests assert the *desired* behaviour of open findings
+(v2-C-1, -2, -5, -10, v2-A-1): they fail today for the intended reason (checked with
+`--runxfail`) and will **XPASS → fail the run** when you fix the finding: remove the
+marker then. The new tests were also mutation-checked (disabling the chunk-counter
+check in `formats.py` is caught by 4 of them).
+
+### 8. Prioritized recommendations
+
+1. **Release** (v2-C-6): bump the five versions, bound `cofferfile>=` in the wrappers,
+   publish; until then tell users the protections exist only on `main`.
+2. **v2-A-1:** copy the key to `bytes` in `AesCryptor.__init__` (one line).
+3. **v2-C-1:** the 6-line guard in `FernetCryptor` / `NaclCryptor._decrypt_suite_0`
+   (validated against the 12 golden files), plus v1's rewrite helper.
+4. **v2-C-2 / v2-C-3:** expose `max_chunk_size`; raise KDF floors (argon2 included).
+5. **v2-C-7:** write a real `SECURITY.md` (private contact, supported versions), pin
+   Actions by SHA + dependabot, pin sibling installs in CircleCI.
+6. Documentation: `FORMAT.md` suite 1, v2-C-4 (stream splice), v2-C-8 (symlinks),
+   v2-C-12 (patched Python), v1 F-9.
+7. v2-C-5 (short temp name), v2-C-10 (`seek` return value).
+
+### 9. Reproduction
+
+```bash
+python3 -m venv .venv && . .venv/bin/activate
+pip install pytest pycryptodome cryptography pynacl pyzstd tink argon2-cffi \
+    pytest-cov pytest-xdist pytest-mock pytest-random-order ruff bandit pip-audit
+for r in CofferFile AesFile FernetFile NaclFile TinkFile; do pip install --no-deps -e $r; done
+(cd CofferFile && pytest tests -n 4)                       # 1205 passed, 18 xfailed
+(cd CofferFile && pytest tests/test_audit_boundaries.py --runxfail)   # see the open findings fail
+ruff check cofferfile; bandit -q -r cofferfile; pip-audit -l --skip-editable
+# release differential: pip download cofferfile==1.0.1 --no-deps --no-binary :all:
+#   then grep for AAD_SUITE / _derive_salt / atomic in the sdist
+```
+
+### 10. Limits of this audit
+
+Black-box and white-box review of the Python code and its behaviour with the
+installed backend versions; no review of the backends themselves (OpenSSL,
+libsodium, Tink, pycryptodome), no side-channel (timing/cache) analysis, no
+Windows/macOS testing, no fuzzing with a coverage-guided engine. Memory figures
+were measured with `tracemalloc` on CPython 3.12.3.
+
+### 11. Report history
+
+| Version | Date | Auditor | Changes |
+|---|---|---|---|
+| 2.0 | 2026-12-12 | Claude Sonnet 5.5 (`claude-sonnet-5-5`, Anthropic) | Independent full audit of the 5 projects; 13 engine + 12 wrapper findings; scope of v1 F-3 corrected, v1 F-2 found partial; release differential (v2-C-6); boundary tests + strict-xfail tests added; **no production code changed** |
+| 1.0 | 2026-12-12 | Vibe Code (`zai-glm-5-3-flash-vibe-free`, Mistral AI) | see the archived report below |
+
+---
+*End of report v2.0.*
+
+---
+
+<!-- ARCHIVE: report v1.0, kept exactly as delivered by the previous auditor (Vibe Code, Mistral AI). Do not edit; add newer reports ABOVE this line. -->
+
+## Archived report v1.0 — 2026-12-12 (Mistral AI)
 
 > **Report updated in place on 2026-12-12** after the remediation pass:
 > F-1, F-2, F-5, F-6, F-8 and F-10 are now **Fixed** in the engine
@@ -22,8 +405,6 @@ across reports by the engine's finding IDs (F-n).
 > updated below in place; the report version remains 1.0.
 
 ---
-
-## Report v1.0 — 2026-12-12
 
 | Field | Value |
 |---|---|
