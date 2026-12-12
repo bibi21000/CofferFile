@@ -13,11 +13,84 @@ reports by the engine's finding IDs (`F-n` for report v1.0, `v2-C-n` for report 
 
 | Report | Date | Auditor | Agent / version |
 |---|---|---|---|
-| **v2.0** (below, first) | 2026-12-12 | Claude (Anthropic) | Claude Sonnet 5.5 (`claude-sonnet-5-5`) |
-| v1.0 ([archived](#archived-report-v10--2026-12-12-mistral-ai)) | 2026-12-12 | Vibe Code (Mistral AI) | `zai-glm-5-3-flash-vibe-free` |
+| **v3.0** (below, first) | 2026-12-12 | OpenAI | GPT-6 (ChatGPT) |
+| v2.0 | 2026-12-12 | Claude (Anthropic) | Claude Sonnet 5.5 |
+| v1.0 | 2026-12-12 | Vibe Code (Mistral AI) | zai-glm-5-3-flash-vibe-free |
 
 ---
 
+## Report v3.0 — 2026-12-12
+
+| Field | Value |
+|---|---|
+| **Report version** | 3.0 — independent reassessment; prior reports preserved below |
+| **Date** | 2026-12-12 |
+| **Auditor** | OpenAI — ChatGPT |
+| **Agent / model version** | GPT-6 |
+| **Repository** | https://github.com/bibi21000/CofferFile |
+| **Reviewed baseline** | 2b9bb657ad7879ba3f43c5e602064efc9f2bf3f7 (main, before this audit's test-only commit) |
+| **Scope** | Public source files, packaging metadata, existing AUDITS.md and boundary/security tests; cross-project engine interactions where applicable |
+| **Method** | Static source review and review of existing audit evidence/tests; no local execution, fuzzing, dependency advisory scan, full clone or release artifact verification in this pass |
+| **Test status** | A new hostile chunk-length boundary test was committed in this audit; execution has not been verified |
+| **Limitations** | Findings attributed to v2.0 are carried forward unless explicitly stated otherwise; this report does not claim to reproduce them |
+
+### 1. Executive summary
+
+This is an independent source-level reassessment, not a claim of completed dynamic penetration testing. No new critical/high issue is asserted from this pass. The most important inherited risks are the Fernet/NaCl legacy downgrade, the AES mutable-key aliasing issue, weak caller-supplied KDF overrides, and the inability of wrappers to configure the unauthenticated chunk-size ceiling. Release parity between GitHub HEAD and published packages remains a release gate requiring a fresh artifact comparison.
+
+### Project-specific review
+
+The shared engine is the primary security boundary for all wrappers. The source exposes a 64 MiB encrypted-chunk ceiling, a 32-byte chunk header, stream sequencing in format v1, optional legacy acceptance, file permission controls, no-follow and atomic writes, and safe tar extraction where Python provides tarfile.data_filter.
+
+### Findings carried forward from the existing Claude report
+
+- **v2-C-1 — Medium:** suite-0 downgrade accepted by Fernet and NaCl when both format and suite words are rewritten to zero; AES and Tink bind the header as AEAD associated data.
+- **v2-C-2 — Low:** wrapper APIs do not expose engine max_chunk_size, despite the unauthenticated length field controlling pre-authentication buffering.
+- **v2-C-3 — Low:** caller-supplied KDF overrides can be much weaker than production profiles; floors differ by backend.
+- **v2-C-4 — Low/design limitation:** independent complete streams encrypted under the same key can be concatenated, reordered or replayed; bind application context if file identity matters.
+- **v2-C-5 — Low:** atomic temporary-name construction fails for otherwise valid long destination basenames.
+- **v2-C-6 — Medium/release:** the previous report found PyPI artifacts did not contain hardening present on repository HEAD. Re-check published artifacts and version metadata before release; this review did not independently compare current PyPI artifacts.
+- **v2-C-7 — Low:** mutable GitHub Actions references and repository security-reporting hygiene need remediation.
+- **v2-C-8 — Info:** default writes follow symlinks unless callers opt into nofollow or atomic.
+- **v2-C-9 — Info:** concurrent appenders are not serialized; callers need external locking.
+- **v2-C-10 — Low:** write-mode forward seek can emit zero padding and the existing report notes a stale return value.
+- **v2-C-11..13 — Info:** format documentation, tar extraction/runtime patch-level and cryptographic design limitations remain documented in the prior report.
+
+### Additional review notes
+
+- The chunk-size limit is meaningful DoS protection but does not eliminate the cost of buffering a permitted maximum-size chunk. Applications processing untrusted files should use a lower configurable cap; wrappers currently do not expose it (v2-C-2).
+- Reserved header words are written as zero but are not all cryptographically bound by every backend. Reject non-zero reserved words in a future format revision; do not silently assign semantics to them.
+- allow_legacy=True preserves compatibility but expands accepted input. Applications that do not need legacy files should explicitly set allow_legacy=False, especially for Fernet and NaCl.
+- Safe tar extraction depends on availability and security fixes of Python's tarfile extraction filter. Keep runtimes patched and never use unsafe=True on untrusted archives.
+- atomic and nofollow are useful mitigations, not a complete defence against hostile directory ownership, hard-link attacks or all filesystem races. Use a private directory and restrictive permissions.
+
+### Review scope and confidence
+
+This is a source-level reassessment of the visible repository and existing audit/test material. It is not a fresh full clone, fuzzing campaign, dynamic execution, dependency advisory scan or PyPI artifact verification. Findings inherited from v2.0 are attributed to that report rather than claimed as newly reproduced. The new boundary test was committed but has not been run.
+
+### Cross-project hardening priorities
+
+1. Fix and remove strict xfails only after the relevant regression tests pass; never convert a known failure into a passing characterization test without documenting the risk.
+2. Add max_chunk_size to each public wrapper and propagate it consistently through constructors, open(), tar and zstd adapters. Use a conservative reader default for untrusted inputs.
+3. Fix the Fernet/NaCl suite-0 downgrade and add tests proving that legacy ciphertext remains readable while downgraded suite-v1 ciphertext is rejected.
+4. Copy mutable key inputs defensively (AesFile) and validate every key/KDF argument before opening or truncating a destination.
+5. Set tested minimum dependency versions, constrain supported versions, and verify wheel/sdist contents against the exact Git tag before publishing.
+6. Pin CI actions to full commit SHAs, enable automated dependency updates, and ensure release workflows use OIDC and protected environments.
+7. Define a real private vulnerability-reporting channel in SECURITY.md and replace template version claims with the project's actual support policy.
+8. Add CI jobs for boundary tests across supported Python/backend versions, plus periodic fuzzing (Atheris or Hypothesis) for parser, chunk framing and archive extraction.
+
+### New test committed by this audit
+
+tests/test_gpt6_boundaries.py introduces a hostile chunk header whose declared encrypted payload length is one byte above MAX_CHUNK_SIZE, while providing no payload. Expected behaviour: the reader raises ValueError before attempting to buffer the declared payload. This is a deterministic boundary regression test, not a fuzzing campaign. Run the complete project test suite and the new test in CI before relying on it.
+
+### Verification record
+
+- Repository metadata and source files were retrieved from GitHub on 2026-12-12.
+- Existing audit reports and test suites were inspected; earlier findings are cited by their stable IDs.
+- No test command was executed by this agent; no pass/fail count is claimed.
+- No code in the cryptographic implementation was modified; only the new test file and this report were added.
+
+---
 ## Report v2.0 — 2026-12-12
 
 | Field | Value |
