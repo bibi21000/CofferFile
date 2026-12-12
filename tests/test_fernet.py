@@ -189,7 +189,7 @@ def test_bad_mode(random_path, random_name):
         with fernetfile.FernetFile(dataf, mode='zzz', fernet_key=key) as ff:
             ff.write(data)
 
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(ValueError):   # neither a filename nor a fileobj
         with fernetfile.FernetFile(None, mode='wb', fernet_key=key) as ff:
             ff.write(data)
 
@@ -358,7 +358,7 @@ def test_EncryptFile(random_path, random_name):
     dataf = os.path.join(random_path, 'test_encrypt_%s.frnt'%random_name)
     assert len(fernetfile.EncryptFile.cryptor_factory()) > 0
 
-    with pytest.raises(IndexError):
+    with pytest.raises(ValueError):
         assert fernetfile.EncryptFile.cryptor_factory('baddd') is not None
 
     assert fernetfile.EncryptFile.cryptor_factory('fernet') is not None

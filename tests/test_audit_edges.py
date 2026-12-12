@@ -5,6 +5,8 @@ Tests marked *characterization* document the current behaviour of a point
 flagged by the audit: if the behaviour is hardened later, update them.
 """
 import io
+import os
+import stat
 
 import pytest
 
@@ -60,28 +62,30 @@ def test_scrypt_rejects_an_invalid_cost_floor():
         Cryptor.derive("pw", salt=salt, N=2 ** 10, p=0)
 
 
-def test_scrypt_cost_overrides_are_not_bounded_below_characterization():
-    """Audit finding F-2: an explicit override is used as-is, so the weakest
-    cost accepted by hashlib (N=2) silently derives a weak key. Callers must
-    never forward user-controlled overrides without their own floor."""
+def test_scrypt_cost_overrides_are_floored():
+    """Audit finding F-2 (fixed): the explicit cost overrides are floored
+    (N >= 2**10, r >= 8, p >= 1) instead of being used as-is, where the
+    weakest cost accepted by hashlib (N=2) silently derived a weak key.
+    The frozen profiles all sit above the floor."""
     salt = b"0" * 32
-    _, weak = Cryptor.derive("pw", salt=salt, N=2)
-    _, strong = Cryptor.derive("pw", salt=salt, N=2 ** 14)
-    assert weak != strong
-    assert len(weak) == 32
+    with pytest.raises(ValueError, match="N=2 "):
+        Cryptor.derive("pw", salt=salt, N=2)
+    with pytest.raises(ValueError, match="r=4"):
+        Cryptor.derive("pw", salt=salt, N=2 ** 10, r=4)
+    _, strong = Cryptor.derive("pw", salt=salt, N=2 ** 10)
+    assert len(strong) == 32
 
 
-def test_derive_accepts_any_caller_salt_length_characterization():
-    """Audit finding F-1: a caller-provided salt is used as-is, even empty,
-    although the library never generates one shorter than salt_len. An empty
-    or tiny salt weakens the derivation against precomputation attacks."""
-    empty = Cryptor.derive("pw", salt=b"", N=2 ** 10)
-    tiny = Cryptor.derive("pw", salt=b"x", N=2 ** 10)
+def test_derive_refuses_short_caller_salts():
+    """Audit finding F-1 (fixed): a caller-provided salt must be at least
+    salt_len bytes long (an empty or tiny salt used to be accepted and
+    weakened the derivation against precomputation attacks)."""
+    with pytest.raises(ValueError, match="at least 32 bytes, not 0"):
+        Cryptor.derive("pw", salt=b"", N=2 ** 10)
+    with pytest.raises(ValueError, match="at least 32 bytes, not 1"):
+        Cryptor.derive("pw", salt=b"x", N=2 ** 10)
     full = Cryptor.derive("pw", salt=b"0" * 32, N=2 ** 10)
-    assert empty[0] == b""
-    assert tiny[0] == b"x"
     assert len(full[0]) == 32
-    assert empty[1] != tiny[1] != full[1]
 
 
 # ---------------------------------------------------------------- framing
@@ -116,16 +120,16 @@ def test_announced_size_equal_to_the_limit_waits_instead_of_failing():
 
 
 def test_unregistered_cryptor_name_raises():
-    """Audit finding F-6: the failure is a bare IndexError, which is an
-    unusual exception type for a bad configuration argument."""
-    with pytest.raises(IndexError, match="no-such-cryptor"):
+    """Audit finding F-6 (fixed): a bare IndexError used to be raised for a
+    bad configuration argument; it is now a ValueError with the same message."""
+    with pytest.raises(ValueError, match="no-such-cryptor"):
         EncryptFile(fileobj=io.BytesIO(), mode="wb", cryptor="no-such-cryptor")
 
 
 def test_cryptor_argument_must_be_a_registered_name():
     """Passing the class itself (an easy mistake) must not be silently
     accepted as a cryptor name."""
-    with pytest.raises(IndexError, match="Problem loading"):
+    with pytest.raises(TypeError, match="registered name of a cryptor"):
         EncryptFile(fileobj=io.BytesIO(), mode="wb", cryptor=IdentityCryptor)
 
 
@@ -134,7 +138,7 @@ def test_cryptor_argument_must_be_a_registered_name():
 @pytest.mark.parametrize(("mode", "match"), [
     ("", "Invalid mode"),
     ("b", "Invalid mode"),
-    ("z", "Invalid mode"),
+    ("z", "Invalid mode: 'z'"),   # the mode as given, not normalized to 'zb'
     ("tb", "Invalid mode"),
     ("wbx", "exactly one"),   # refused one layer below, by io.open
 ])
@@ -155,16 +159,39 @@ def test_atomic_mode_constraints(tmp_path, kwargs):
 
 
 def test_no_filename_and_no_fileobj_is_an_error(tmp_path):
-    """Audit finding F-6: with both arguments missing the error is a
-    confusing FileNotFoundError on the empty path ''."""
-    with pytest.raises((ValueError, TypeError, FileNotFoundError)):
+    """Audit finding F-6 (fixed): with both arguments missing the error used
+    to be a confusing FileNotFoundError on the empty path ''; it is now a
+    clear ValueError raised before anything is opened."""
+    with pytest.raises(ValueError, match="Either filename or fileobj"):
         IdentityFile()
 
 
 @pytest.mark.parametrize("bad", [0, -5, "16", None])
 def test_write_buffer_size_must_be_a_positive_int(tmp_path, bad):
-    with pytest.raises((ValueError, TypeError)):
-        IdentityFile(tmp_path / "x.bin", "wb", write_buffer_size=bad)
+    """Audit finding F-8 (fixed): write_buffer_size is validated before the
+    file is opened (it used to fail late, inside io.BufferedWriter, after
+    the truncation of an existing file)."""
+    path = tmp_path / "x.bin"
+    write_file(path)
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="write_buffer_size"):
+        IdentityFile(path, "wb", write_buffer_size=bad)
+    assert path.read_bytes() == before
+
+
+def test_zstd_option_rejects_unknown_keys():
+    """Audit finding F-10 (fixed): an option key which is neither a
+    CParameter nor a DParameter used to be silently dropped (a typo changed
+    nothing, without any error); it now raises. The per-mode filtering of
+    valid parameters is intended and stays silent."""
+    pyzstd = pytest.importorskip("pyzstd")
+    from cofferfile.zstd import clean_level_or_option
+    with pytest.raises(TypeError, match="Invalid zstd option key"):
+        clean_level_or_option({"compressionLevel": 12}, "w")
+    with pytest.raises(TypeError, match="Invalid zstd option key"):
+        clean_level_or_option({12: 12}, "r")
+    assert clean_level_or_option(
+        {pyzstd.CParameter.compressionLevel: 12}, "r") is None
 
 
 def test_pathological_tiny_write_buffer_stays_correct(tmp_path):
@@ -177,6 +204,24 @@ def test_pathological_tiny_write_buffer_stays_correct(tmp_path):
         f.write(data)
     with IdentityFile(path, "rb") as f:
         assert f.read() == data
+
+
+def test_new_files_are_private_by_default(tmp_path):
+    """Audit finding F-5 (fixed): a created file is 0600 whatever the umask
+    (it used to inherit the umask, usually 0644); an explicit permissions=
+    widens it; the mode of an existing file is never changed."""
+    old = os.umask(0o000)   # without the fix, this would give 0666
+    try:
+        path = tmp_path / "x.bin"
+        with IdentityFile(path, "wb") as f:
+            f.write(b"data")
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        widened = tmp_path / "y.bin"
+        with IdentityFile(widened, "wb", permissions=0o644) as f:
+            f.write(b"data")
+        assert stat.S_IMODE(widened.stat().st_mode) == 0o644
+    finally:
+        os.umask(old)
 
 
 def test_reader_with_a_too_small_max_chunk_size_fails_clearly(tmp_path):

@@ -335,7 +335,7 @@ def test_encryptfile_repr():
 
 
 def test_encryptfile_cryptor_factory():
-    with pytest.raises(IndexError):
+    with pytest.raises(ValueError):
         EncryptFile.cryptor_factory('this-cryptor-does-not-exist')
     entries = EncryptFile.cryptor_factory()
     for entry in entries:
@@ -708,7 +708,7 @@ def test_cryptor_derive_default_profile(fresh_cofferfile):
 
 
 def test_derive_on_cryptor_class():
-    salt, key = Cryptor.derive('pwd', salt=b'1' * 32, N=2 ** 4)
+    salt, key = Cryptor.derive('pwd', salt=b'1' * 32, N=2 ** 10)
     assert salt == b'1' * 32
     assert len(key) == 32
 
@@ -770,7 +770,7 @@ def test_encryptfile_cryptor_factory_ambiguous(monkeypatch):
             return []
 
     monkeypatch.setattr(EncryptFile, '_imp_metadata', FakeMetadata)
-    with pytest.raises(IndexError, match='found 0 matches'):
+    with pytest.raises(ValueError, match='found 0 matches'):
         EncryptFile.cryptor_factory('missing')
 
 

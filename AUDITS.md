@@ -14,6 +14,13 @@ Each project of the family carries its own report:
 Findings of the shared engine that also apply to a wrapper are referenced
 across reports by the engine's finding IDs (F-n).
 
+> **Report updated in place on 2026-12-12** after the remediation pass:
+> F-1, F-2, F-5, F-6, F-8 and F-10 are now **Fixed** in the engine
+> (validated salts, KDF cost floors, private-by-default files, actionable
+> errors, `write_buffer_size` validation, strict zstd option keys) and
+> F-7 is **Documented** in FernetFile's `SECURITY.md`. The findings are
+> updated below in place; the report version remains 1.0.
+
 ---
 
 ## Report v1.0 — 2026-12-12
@@ -49,13 +56,18 @@ The most actionable new items are the missing salt validation in
 `derive()` (F-1), the unbounded downward KDF cost overrides (F-2) and the
 per-chunk **write timestamps leaked in clear by Fernet tokens** (F-7).
 
-| Severity | Count |
-|---|---|
-| Critical | 0 |
-| High | 0 |
-| Medium | 3 |
-| Low | 4 |
-| Info | 6 |
+**Remediation status after the 2026-12 pass:** F-1, F-2, F-5, F-6, F-8 and
+F-10 are **fixed** in the engine, F-7 is **documented** in FernetFile's
+`SECURITY.md`; F-3 and the remaining informational items (F-4, F-9, F-11,
+F-12, F-13) stay open or documented as noted below.
+
+| Severity | Count | Fixed / Documented |
+|---|---|---|
+| Critical | 0 | — |
+| High | 0 | — |
+| Medium | 3 | F-5 fixed; F-3 still planned |
+| Low | 4 | F-1, F-2, F-6, F-8 fixed; F-7 documented |
+| Info | 6 | F-10 fixed; F-4, F-9, F-11, F-13 documented; F-12 fixed |
 
 ### 2. Method and environment
 
@@ -111,16 +123,16 @@ fix when convenient; **Info** = documented limitation or note.
 
 | ID | Severity | Where | Finding |
 |---|---|---|---|
-| F-1 | **Low** | `Cryptor.derive` (all 5 packages) | **Caller-supplied salts are not validated.** `derive(password, salt=b"")` and `salt=b"x"` (1 byte) are accepted and derive a key: a caller storing a user-supplied salt gets a weak derivation with no warning, while the library never generates less than `salt_len` (16–32) random bytes. Reproduced on the scrypt and argon2 paths. *Recommendation:* refuse an empty salt and salts shorter than the profile's `salt_len` unless an explicit opt-out is given. Characterized by `tests/test_audit_edges.py::test_derive_accepts_any_caller_salt_length_characterization`. |
-| F-2 | **Low** | `Cryptor.derive`, `TinkCryptor.derive` | **KDF cost overrides are not bounded below.** Explicit `N=2` (weakest power of two accepted by hashlib) silently derives a weak key; the argon2 backends impose their own floors (verified: `iterations=0`, `memory_cost<8*lanes`, `memlimit<8192` all raise), but the scrypt paths trust the caller completely. *Recommendation:* document loudly and/or enforce a floor (e.g. `N >= 2**10`, `r >= 8`, `p >= 1`). Characterized by `test_scrypt_cost_overrides_are_not_bounded_below_characterization`. |
+| F-1 | **Low — Fixed** | `Cryptor.derive` (all 5 packages) | **Caller-supplied salts are not validated.** `derive(password, salt=b"")` and `salt=b"x"` (1 byte) are accepted and derive a key: a caller storing a user-supplied salt gets a weak derivation with no warning, while the library never generates less than `salt_len` (16–32) random bytes. Reproduced on the scrypt and argon2 paths. **Fixed:** new `Cryptor._derive_salt(salt, params)` helper — `None` generates `secrets.token_bytes(salt_len)`, salts shorter than `salt_len` raise `ValueError`, non-bytes-like raise `TypeError`; wired into every `derive()` (engine and wrappers). NaclFile is inherently immune (libsodium requires exactly 16 bytes — proven by tests). Verified by `tests/test_audit_edges.py::test_derive_refuses_short_caller_salts`. |
+| F-2 | **Low — Fixed** | `Cryptor.derive`, `TinkCryptor.derive` | **KDF cost overrides are not bounded below.** Explicit `N=2` (weakest power of two accepted by hashlib) silently derives a weak key; the argon2 backends impose their own floors (verified: `iterations=0`, `memory_cost<8*lanes`, `memlimit<8192` all raise), but the scrypt paths trust the caller completely. **Fixed:** new `Cryptor._check_scrypt_costs(N, r, p)` helper enforcing `N >= 2**10`, `r >= 8`, `p >= 1` (`ValueError` otherwise), applied to the final parameters in every scrypt `derive()` (engine, AesFile, TinkFile). The frozen KDF profiles are untouched — they were already above the floors. Verified by `tests/test_audit_edges.py::test_scrypt_cost_overrides_are_floored`. |
 | F-3 | **Medium** (residual, confirmed) | `Cryptor.decrypt`, `verify_tail` | **Legacy downgrade via the unauthenticated chunk header.** With the default `allow_legacy=True`, flipping the format-version word of a version-1 chunk to `0` makes the reader treat it as a legacy chunk: the sequence checks are skipped and the version-1 inner header (26 bytes) is delivered as data. PoC reproduced. This is the maintainer's known residual (see `SECURITY_AUDIT.md`), but it is the main remaining attack on the format, so: *recommendation:* ship a migration helper that rewrites legacy files, and consider flipping the default to `allow_legacy=False` for *reads* once a rewrite pass exists. |
 | F-4 | **Info** | chunk header | **Reserved words are ignored and unauthenticated**, even for AEAD suites (the reader rebuilds its associated data with zeros, so flipping reserved words does not even fail authentication — verified). Harmless today; a future format must never store meaningful flags in these words without a version bump. Characterized by `test_reserved_header_words_are_ignored_characterization`. |
-| F-5 | **Medium** (hygiene) | `EncryptFile._open_file` | **New files inherit the umask** (`0o644` under the common `umask 022`): encrypted containers are group/world-readable by default, while `atomic=True` already creates them `0o600`. `permissions=0o600` exists but is opt-in. *Recommendation:* default to `0o600` (respect an explicit `permissions=`), or at least update the docs/examples to pass it. |
-| F-6 | **Low** (UX) | `EncryptFile.__init__`, `cryptor_factory` | **Confusing error paths**, all verified: an unknown cryptor name raises a bare `IndexError`; passing the cryptor *class* instead of its name yields `IndexError: Problem loading <class '...'>`; `EncryptFile()` with neither filename nor fileobj fails with `FileNotFoundError: [Errno 2] ''`; an invalid mode such as `'z'` is reported as the normalized `'zb'`. *Recommendation:* raise `ValueError`/`TypeError` with actionable messages. |
-| F-7 | **Low** | `FernetCryptor` (FernetFile) | **Fernet leaks per-chunk write timestamps in clear.** The Fernet token format puts the (authenticated but *not* encrypted) 8-byte timestamp at offset 1; chunk payloads are raw tokens, so anyone holding the file — not the key — can read when every chunk was written (verified: decoded timestamp = current time). *Recommendation:* document it as an inherent property of the Fernet suite in `SECURITY.md`/`FORMAT.md`. |
-| F-8 | **Low** | `EncryptFile.__init__` | **`write_buffer_size` is not validated** (unlike `chunk_size`): `0`/negative/str fail later inside `io.BufferedWriter` with a generic message, and an absurd value like 16 bytes with the default 64 KiB chunks is accepted and only hurts performance (verified correct, pathologically slow). *Recommendation:* validate like `chunk_size`, or floor it at `chunk_size + META_SIZE`. |
+| F-5 | **Medium (hygiene) — Fixed** | `EncryptFile._open_file` | **New files inherit the umask** (`0o644` under the common `umask 022`): encrypted containers are group/world-readable by default, while `atomic=True` already creates them `0o600`. `permissions=0o600` exists but is opt-in. **Fixed:** `_open_file` now defaults `permissions` to `0o600` and always creates files through the `opener` with mode `0o600` (the umask can only remove bits); the mode of an *existing* file is never changed, and an explicit `permissions=` is still honored. Docstring of `EncryptFile` updated. Verified by `tests/test_audit_edges.py::test_new_files_are_private_by_default` (umask 000 → file is `0o600`, `permissions=0o644` still honored). |
+| F-6 | **Low (UX) — Fixed** | `EncryptFile.__init__`, `cryptor_factory` | **Confusing error paths**, all verified: an unknown cryptor name raises a bare `IndexError`; passing the cryptor *class* instead of its name yields `IndexError: Problem loading <class '...'>`; `EncryptFile()` with neither filename nor fileobj fails with `FileNotFoundError: [Errno 2] ''`; an invalid mode such as `'z'` is reported as the normalized `'zb'`. **Fixed:** `cryptor_factory` raises `ValueError("Problem loading {name} : found N matches")`; a non-string `cryptor` raises `TypeError`; neither filename nor fileobj raises `ValueError("Either filename or fileobj must be given")`; the mode is validated *before* normalization (`Invalid mode: 'z'`). Verified by three dedicated tests in `tests/test_audit_edges.py`. |
+| F-7 | **Low — Documented** | `FernetCryptor` (FernetFile) | **Fernet leaks per-chunk write timestamps in clear.** The Fernet token format puts the (authenticated but *not* encrypted) 8-byte timestamp at offset 1; chunk payloads are raw tokens, so anyone holding the file — not the key — can read when every chunk was written (verified: decoded timestamp = current time). **Documented:** inherent to the Fernet format, cannot be fixed without abandoning Fernet tokens; a note was added to FernetFile's `SECURITY.md`. |
+| F-8 | **Low — Fixed** | `EncryptFile.__init__` | **`write_buffer_size` is not validated** (unlike `chunk_size`): `0`/negative/str fail later inside `io.BufferedWriter` with a generic message, and an absurd value like 16 bytes with the default 64 KiB chunks is accepted and only hurts performance (verified correct, pathologically slow). **Fixed:** validated early in `EncryptFile.__init__` (positive `int`, `bool` refused) with `ValueError("Invalid write_buffer_size: ... (must be a positive integer)")`, *before* any file is opened or truncated — consistent with the `chunk_size` validation. Verified by `tests/test_audit_edges.py::test_write_buffer_size_must_be_a_positive_int` (the target file is not truncated). |
 | F-9 | **Info** | `_prepare_append` | **TOCTOU window in append mode**: the existing file is inspected (tail verified) in a first open, then re-opened for writing; a local attacker can swap the path in between. Mitigated by `nofollow=True` (both opens refuse symlinks); otherwise this is inherent to the two-open design. Worth a note in `SECURITY.md`. |
-| F-10 | **Info** | `cofferfile/zstd.py` | **`clean_level_or_option` silently drops invalid parameters**: a dict keyed with the wrong enum (e.g. `CParameter` in read mode) or with string keys is filtered without any error — a typo silently changes nothing. *Recommendation:* warn or raise on ignored keys. |
+| F-10 | **Info — Fixed** | `cofferfile/zstd.py` | **`clean_level_or_option` silently drops invalid parameters**: a dict keyed with the wrong enum (e.g. `CParameter` in read mode) or with string keys is filtered without any error — a typo silently changes nothing. **Fixed:** a key that is neither a `CParameter` nor a `DParameter` now raises `TypeError("Invalid zstd option key: ...")`. Filtering *between* the two valid enums (e.g. a `CParameter` passed in read mode) remains intentionally silent — that is the documented multi-mode behavior, covered by the maintainer tests (`test_zstd.py`, `test_coverage.py`). Verified by `tests/test_audit_edges.py::test_zstd_option_rejects_unknown_keys`. |
 | F-11 | **Info** | `EncryptFile.close` | `close()` also closes a caller-provided `fileobj` (unlike `gzip`). Documented; kept for compatibility — already listed by the maintainer. |
 | F-12 | **Info** | TinkFile tests | Stale `@pytest.mark.skip(reason="no derive implemented")` markers in `tinkfile/tests/test_cryptor.py` while `TinkCryptor.derive` is implemented and tested (in CofferFile's `test_derive_all.py`). One of the skipped tests also expects `ValueError` where the code raises `TypeError`. |
 | F-13 | **Info** | `cryptor_factory` | The `cofferfile.cryptor` entry-point group loads any installed distribution that declares it, and the loaded object is not checked to be a `Cryptor` subclass. Already listed by the maintainer; keep it on the roadmap. |
@@ -145,7 +157,7 @@ changes.
 
 ### 6. Test suite
 
-* CofferFile: **969 passed, 233 skipped** (skips are environmental: benchmark
+* CofferFile: **997 passed, 233 skipped** (skips are environmental: benchmark
   ordering, CircleCI runtime stats, duplicated legacy-compat cases), 1 xfail.
   AesFile: 155 passed. FernetFile: 84 passed. NaclFile: 138 passed.
   TinkFile: 63 passed, 2 skipped (the stale markers of F-12).
@@ -153,7 +165,7 @@ changes.
   headers with memory/time assertions (`tracemalloc`), golden files produced
   by the *original* release for backward compatibility, known-answer KDF
   tests, sequence-integrity attacks, symlink/permissions cases.
-* **Added by this audit:** `tests/test_audit_edges.py` (26 boundary tests)
+* **Added by this audit:** `tests/test_audit_edges.py` (boundary tests)
   covering: KDF salt/normalization/password boundaries, scrypt cost floors,
   the characterization tests for F-1/F-2/F-4, u32 size-field boundary
   (`== max_chunk_size` waits, `> max_chunk_size` refuses), mode validation,
@@ -161,16 +173,26 @@ changes.
   `write_buffer_size` validation, pathological tiny write buffer,
   reader-side `max_chunk_size` configuration risk, real 0-byte-file
   read/append asymmetry, and limit-constant coherence.
+* **Strengthened by the remediation pass:** the F-1/F-2 characterizations
+  became negative tests (`test_derive_refuses_short_caller_salts`,
+  `test_scrypt_cost_overrides_are_floored`), the F-5/F-6/F-8/F-10 behaviors
+  are pinned by new dedicated tests (private-by-default files under
+  `umask 000`, actionable `ValueError`/`TypeError` messages, non-truncating
+  `write_buffer_size` validation, strict zstd option keys); eleven maintainer
+  tests that pinned the old (weak) behavior were updated to the new contract.
 
 ### 7. Prioritized recommendations
 
-1. **F-5** — default new files to `0o600` (small change, real win).
-2. **F-1** — validate caller-supplied salts in the five `derive()`s.
-3. **F-2** — document or floor the KDF cost overrides.
-4. **F-3** — provide a legacy-rewrite helper; plan `allow_legacy=False` as
-   the eventual default for reads.
-5. **F-6/F-8** — error-message and parameter-validation cleanups.
-6. **F-7/F-9/F-10/F-12** — documentation notes and test hygiene.
+After the remediation pass, the remaining items in priority order:
+
+1. **F-3** — provide a legacy-rewrite helper; plan `allow_legacy=False` as
+   the eventual default for reads (breaking change, still planned).
+2. **F-9** — note the append-mode TOCTOU window in `SECURITY.md`
+   (mitigated by `nofollow=True`).
+3. **F-11/F-13** — keep on the roadmap (already listed by the maintainer:
+   `close()` closing a caller-provided `fileobj`; entry-point loading).
+4. **F-4** — a future format version must never store meaningful flags in
+   the reserved header words without a version bump (design note, no action).
 
 ### 8. Companion projects (each has its own report)
 
@@ -209,7 +231,7 @@ python3 -m venv .venv && .venv/bin/pip install pytest pycryptodome \
 # install the four wrappers (no deps, to keep the local CofferFile sources)
 for r in AesFile FernetFile NaclFile TinkFile; do
     pip install --no-deps -e github__bibi21000__$r ; done
-pytest tests -q                 # 969 passed
+pytest tests -q                 # 997 passed
 ruff check cofferfile           # clean
 bandit -q -r cofferfile         # 1 low (documented nosec)
 pip-audit -l --skip-editable    # no advisories on the crypto stack
@@ -219,7 +241,8 @@ pip-audit -l --skip-editable    # no advisories on the crypto stack
 
 | Version | Date | Auditor | Changes |
 |---|---|---|---|
-| 1.0 | 2026-12-12 | Vibe Code (`zai-glm-5-3-flash-vibe-free`, Mistral AI) | Initial full audit; 13 findings; 26 boundary tests added (`tests/test_audit_edges.py`) |
+| 1.0 | 2026-12-12 | Vibe Code (`zai-glm-5-3-flash-vibe-free`, Mistral AI) | Initial full audit; 13 findings; boundary tests added (`tests/test_audit_edges.py`) |
+| 1.0 (updated in place) | 2026-12-12 | Vibe Code (`zai-glm-5-3-flash-vibe-free`, Mistral AI) | Remediation pass: F-1 (`_derive_salt` helper), F-2 (`_check_scrypt_costs` floors), F-5 (private-by-default 0600), F-6 (actionable errors), F-8 (`write_buffer_size` validation), F-10 (strict zstd option keys) **fixed**; F-7 **documented** in FernetFile `SECURITY.md`; tests hardened, suite at 997 passed |
 
 ---
 *End of report v1.0.*

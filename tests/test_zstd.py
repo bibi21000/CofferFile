@@ -242,7 +242,7 @@ def test_zst_bad_mode(random_path, random_name):
         with ZstdFernetFile(dataf, mode='zzz', fernet_key=key) as ff:
             ff.write(data)
 
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(ValueError):   # neither a filename nor a fileobj
         with ZstdFernetFile(None, mode='wb', fernet_key=key) as ff:
             ff.write(data)
 
