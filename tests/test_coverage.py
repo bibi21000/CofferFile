@@ -708,7 +708,7 @@ def test_cryptor_derive_default_profile(fresh_cofferfile):
 
 
 def test_derive_on_cryptor_class():
-    salt, key = Cryptor.derive('pwd', salt=b'1' * 32, N=2 ** 10)
+    salt, key = Cryptor.derive('pwd', salt=b'1' * 32, N=2 ** 10, allow_weak=True)
     assert salt == b'1' * 32
     assert len(key) == 32
 

@@ -1,0 +1,5 @@
+cofferfile 2.0.0
+aesfile 2.0.0
+fernetfile 2.0.0
+naclfile 2.0.0
+tinkfile 2.0.0

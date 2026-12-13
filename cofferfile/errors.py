@@ -59,6 +59,16 @@ class UnsafeExtractionError(CofferError, RuntimeError):
     extraction filter, so a hostile archive could write outside the destination."""
 
 
+class UnpatchedTarfileWarning(RuntimeWarning):
+    """The tarfile extraction filters of this Python are known to be bypassable.
+
+    ``filter="data"`` let a crafted archive write outside the destination
+    (CVE-2025-4517 and related CVEs) before Python 3.9.23, 3.10.18, 3.11.13,
+    3.12.11 and 3.13.4. Run a patched Python to extract an archive you do not
+    fully trust; ``warnings.simplefilter("ignore", UnpatchedTarfileWarning)``
+    silences the warning when the archives are yours."""
+
+
 _AUTH_CLASSES = {}
 _AUTH_MESSAGE = "Authentication failed: wrong key or modified data"
 

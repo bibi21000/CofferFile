@@ -42,14 +42,14 @@ def write_file(path, data=b"0123456789abcdef", **kwargs):
 
 def test_derive_rejects_a_str_salt_and_bad_normalization():
     with pytest.raises(TypeError):
-        Cryptor.derive("pw", salt="not-bytes", N=2 ** 10)
+        Cryptor.derive("pw", salt="not-bytes", N=2 ** 10, allow_weak=True)
     with pytest.raises(ValueError):
-        Cryptor.derive("pw", N=2 ** 10, normalize="NFCX")
+        Cryptor.derive("pw", N=2 ** 10, allow_weak=True, normalize="NFCX")
 
 
 def test_derive_rejects_a_lone_surrogate_password():
     with pytest.raises(UnicodeEncodeError):
-        Cryptor.derive("\ud800", N=2 ** 10)
+        Cryptor.derive("\ud800", N=2 ** 10, allow_weak=True)
 
 
 def test_scrypt_rejects_an_invalid_cost_floor():
@@ -57,23 +57,29 @@ def test_scrypt_rejects_an_invalid_cost_floor():
     with pytest.raises(ValueError):
         Cryptor.derive("pw", salt=salt, N=1)
     with pytest.raises(ValueError):
-        Cryptor.derive("pw", salt=salt, N=2 ** 10, r=0)
+        Cryptor.derive("pw", salt=salt, N=2 ** 10, allow_weak=True, r=0)
     with pytest.raises(ValueError):
-        Cryptor.derive("pw", salt=salt, N=2 ** 10, p=0)
+        Cryptor.derive("pw", salt=salt, N=2 ** 10, allow_weak=True, p=0)
 
 
 def test_scrypt_cost_overrides_are_floored():
-    """Audit finding F-2 (fixed): the explicit cost overrides are floored
-    (N >= 2**10, r >= 8, p >= 1) instead of being used as-is, where the
-    weakest cost accepted by hashlib (N=2) silently derived a weak key.
-    The frozen profiles all sit above the floor."""
+    """Audit findings F-2 and v2-C-3 (fixed): the explicit cost overrides are floored
+    at the weakest frozen profile (N >= 2**14, r >= 8, p >= 1) instead of being used
+    as-is, where the weakest cost accepted by hashlib (N=2) silently derived a weak
+    key. ``allow_weak=True`` lifts the floor on purpose. The frozen profiles all sit
+    at or above it."""
     salt = b"0" * 32
-    with pytest.raises(ValueError, match="N=2 "):
-        Cryptor.derive("pw", salt=salt, N=2)
-    with pytest.raises(ValueError, match="r=4"):
-        Cryptor.derive("pw", salt=salt, N=2 ** 10, r=4)
-    _, strong = Cryptor.derive("pw", salt=salt, N=2 ** 10)
-    assert len(strong) == 32
+    assert Cryptor.kdf_floors() == {"N": 2 ** 14, "r": 8, "p": 1}
+    for kw, match in ((dict(N=2), "N=2 "), (dict(N=2 ** 10), "N=1024"),
+                      (dict(N=2 ** 14, r=4), "r=4"), (dict(N=2 ** 14, p=0), "p=0")):
+        with pytest.raises(ValueError, match=match):
+            Cryptor.derive("pw", salt=salt, **kw)
+    _, at_floor = Cryptor.derive("pw", salt=salt, N=2 ** 14)
+    _, weak = Cryptor.derive("pw", salt=salt, N=2 ** 10, allow_weak=True)
+    assert len(at_floor) == len(weak) == 32 and at_floor != weak
+    for number in Cryptor.KDF_PROFILES.numbers:
+        for key, floor in Cryptor.kdf_floors().items():
+            assert Cryptor.KDF_PROFILES.params(number)[key] >= floor
 
 
 def test_derive_refuses_short_caller_salts():
@@ -81,10 +87,10 @@ def test_derive_refuses_short_caller_salts():
     salt_len bytes long (an empty or tiny salt used to be accepted and
     weakened the derivation against precomputation attacks)."""
     with pytest.raises(ValueError, match="at least 32 bytes, not 0"):
-        Cryptor.derive("pw", salt=b"", N=2 ** 10)
+        Cryptor.derive("pw", salt=b"", N=2 ** 10, allow_weak=True)
     with pytest.raises(ValueError, match="at least 32 bytes, not 1"):
-        Cryptor.derive("pw", salt=b"x", N=2 ** 10)
-    full = Cryptor.derive("pw", salt=b"0" * 32, N=2 ** 10)
+        Cryptor.derive("pw", salt=b"x", N=2 ** 10, allow_weak=True)
+    full = Cryptor.derive("pw", salt=b"0" * 32, N=2 ** 10, allow_weak=True)
     assert len(full[0]) == 32
 
 

@@ -86,8 +86,11 @@ def expected_bytes(layer, case):
     return b"".join(CASES[layer][case]["parts"])
 
 
-def fixture_path(module, layer, case):
-    return FIXTURES / f"{module}_{layer}_{case}.bin"
+def fixture_path(module, layer, case, release="legacy_v0"):
+    """Path of a golden file. ``release`` is the directory of ``fixtures/``:
+    ``legacy_v0`` (before 1.0), ``release_1x`` (written by the published 1.0.x)
+    or ``release_2_0`` (written by 2.0.0)."""
+    return FIXTURES.parent / release / f"{module}_{layer}_{case}.bin"
 
 
 def all_fixtures():

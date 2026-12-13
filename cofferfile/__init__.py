@@ -19,6 +19,7 @@ import sys
 import tarfile
 import tempfile
 import unicodedata
+import warnings
 from typing import NamedTuple
 
 from cofferfile.decorator import reify
@@ -28,6 +29,7 @@ from cofferfile.errors import (
     IntegrityError,
     LegacyFormatError,
     TruncatedError,
+    UnpatchedTarfileWarning,
     UnsafeExtractionError,
     UnsupportedVersionError,
     authentication_error,
@@ -42,7 +44,7 @@ from cofferfile.kdf import KdfProfiles
 
 __all__ = ["AbortOnErrorMixin", "AuthenticationError", "CofferError", "Cryptor", "EncryptFile",
     "FormatInfo", "IntegrityError", "KdfProfiles", "LegacyFormatError", "SafeExtractionMixin",
-    "TruncatedError", "UnsafeExtractionError", "UnsupportedVersionError",
+    "TruncatedError", "UnpatchedTarfileWarning", "UnsafeExtractionError", "UnsupportedVersionError",
     "_open_cls", "_open_t", "read_format_info"]
 
 READ = 'rb'
@@ -82,6 +84,29 @@ MAX_CHUNK_SIZE = 64 * 1024 * 1024
 SAFE_EXTRACTION_FILTER = getattr(tarfile, 'data_filter', None)
 
 
+#: First patch release of each Python in which the extraction filters can not be
+#: bypassed any more (CVE-2025-4517, CVE-2025-4330, CVE-2025-4138, CVE-2024-12718).
+_TARFILE_FIXED = {(3, 9): 23, (3, 10): 18, (3, 11): 13, (3, 12): 11, (3, 13): 4}
+
+
+def _tarfile_filters_are_patched(version=None):
+    """False for a Python whose ``filter="data"`` is known to be bypassable."""
+    version = version or sys.version_info
+    fixed = _TARFILE_FIXED.get((version[0], version[1]))
+    if fixed is None:
+        return tuple(version[:2]) >= (3, 14)    # 3.14 final has the fix; older ones are unsupported
+    return version[2] >= fixed
+
+
+def _warn_unpatched_tarfile():
+    if not _tarfile_filters_are_patched():
+        warnings.warn(
+            "This Python's tarfile extraction filters can be bypassed by a crafted archive "
+            "(CVE-2025-4517 and related): upgrade to 3.9.23, 3.10.18, 3.11.13, 3.12.11, "
+            "3.13.4 or later before extracting an archive you do not fully trust.",
+            UnpatchedTarfileWarning, stacklevel=3)
+
+
 def _make_safe_extraction_mixin(safe_filter):
     """Build the mixin for the ``tarfile.TarFile`` subclasses.
 
@@ -90,11 +115,24 @@ def _make_safe_extraction_mixin(safe_filter):
     run** (:class:`UnsafeExtractionError`) instead of silently extracting a
     hostile archive anywhere, unless ``unsafe=True`` is given for an archive
     you trust.
+
+    Having a filter is not enough: ``filter="data"`` was bypassable before Python
+    3.9.23, 3.10.18, 3.11.13, 3.12.11 and 3.13.4 (CVE-2025-4517 and related). On
+    an older patch release, extracting emits an :class:`UnpatchedTarfileWarning`.
+    Run a patched Python for an archive you do not fully trust.
     """
     if safe_filter is not None:
         class SafeExtractionMixin:
             __doc__ = _make_safe_extraction_mixin.__doc__
             extraction_filter = staticmethod(safe_filter)
+
+            def extract(self, *args, **kwargs):
+                _warn_unpatched_tarfile()
+                return super().extract(*args, **kwargs)
+
+            def extractall(self, *args, **kwargs):
+                _warn_unpatched_tarfile()
+                return super().extractall(*args, **kwargs)
         return SafeExtractionMixin
 
     def refuse(unsafe):
@@ -109,6 +147,7 @@ def _make_safe_extraction_mixin(safe_filter):
 
         def extract(self, member, path="", set_attrs=True, *, numeric_owner=False, unsafe=False):
             refuse(unsafe or getattr(self, '_extracting_unsafe', False))
+            _warn_unpatched_tarfile()
             return super().extract(member, path, set_attrs, numeric_owner=numeric_owner)
 
         def extractall(self, path=".", members=None, *, numeric_owner=False, unsafe=False):
@@ -333,7 +372,7 @@ class Cryptor:
     The base class is the identity cipher (it does not encrypt): subclasses
     implement :meth:`_encrypt` and :meth:`_decrypt` for one chunk.
 
-    Three independent versions are involved (see ``docs/UPGRADING.md``):
+    Three independent versions are involved (see ``UPGRADING.md``):
 
     - the **chunk format version** (``format_version``): how the plaintext of a
       chunk is organised (sequence integrity). See ``cofferfile.formats``.
@@ -440,12 +479,13 @@ class Cryptor:
 
     @classmethod
     def derive(cls, password, salt=None, key_len=None, N=None, r=None, p=None,
-            maxmem=0, *, profile=None, normalize=None):
+            maxmem=0, *, profile=None, normalize=None, allow_weak=False):
         """Derive a key from password (experimental)
 
         The parameters come from the KDF profile (``profile=None``: the
         default, i.e. the strongest). Explicit ``key_len``, ``N``, ``r``, ``p``
-        override the profile. Returns ``(salt, key)``.
+        override the profile, and are refused below the weakest frozen profile
+        (see :meth:`kdf_floors`) unless ``allow_weak=True``. Returns ``(salt, key)``.
 
         An empty password is refused. ``normalize`` (``'NFC'``, ``'NFKC'``,
         ``'NFD'`` or ``'NFKD'``) applies a Unicode normalization to a ``str``
@@ -454,8 +494,8 @@ class Cryptor:
         (it would change the key of existing files): keep it with the salt and
         the profile.
         """
+        cls._check_kdf_floors(allow_weak, N=N, r=r, p=p)
         params = cls.kdf_params(profile, key_len=key_len, N=N, r=r, p=p, normalize=normalize)
-        cls._check_scrypt_costs(params['N'], params['r'], params['p'])
         salt = cls._derive_salt(salt, params)
         password = cls._password_bytes(password, params.get('normalize'))
         return salt, cls._scrypt(password, salt, params['key_len'],
@@ -482,18 +522,37 @@ class Cryptor:
                 f"{params['salt_len']} bytes, not {len(salt)}")
         return salt
 
-    @staticmethod
-    def _check_scrypt_costs(N, r, p):
-        """Refuse scrypt cost parameters too low to be safe.
+    KDF_FLOOR_KEYS = ('N', 'r', 'p')
+    """Cost parameters of :meth:`derive` which have a floor (see :meth:`kdf_floors`)."""
 
-        The profiles are trusted (they are frozen literals); this protects
-        the explicit overrides: ``N=2`` used to derive a weak key silently."""
-        if N < 2 ** 10:
-            raise ValueError(f"Invalid scrypt cost: N={N} (must be >= 2**10)")
-        if r < 8:
-            raise ValueError(f"Invalid scrypt cost: r={r} (must be >= 8)")
-        if p < 1:
-            raise ValueError(f"Invalid scrypt cost: p={p} (must be >= 1)")
+    @classmethod
+    def kdf_floors(cls):
+        """Weakest value of every floored cost parameter among the frozen profiles.
+
+        An explicit override of :meth:`derive` below this floor is refused (unless
+        ``allow_weak=True``): a cost lower than the weakest profile the project
+        ever shipped has no reason to exist outside of tests.
+        """
+        profiles = [cls.KDF_PROFILES.params(number) for number in cls.KDF_PROFILES.numbers]
+        return {key: min(params[key] for params in profiles if key in params)
+                for key in cls.KDF_FLOOR_KEYS}
+
+    @classmethod
+    def _check_kdf_floors(cls, allow_weak=False, **overrides):
+        """Refuse explicit cost overrides below the floors (finding v2-C-3).
+
+        The profiles are trusted (frozen literals): only what the caller passes is
+        checked. ``None`` means "take the value of the profile". ``allow_weak=True``
+        accepts anything the backend accepts (tests, benchmarks).
+        """
+        if allow_weak:
+            return
+        floors = cls.kdf_floors()
+        for name, value in overrides.items():
+            if value is not None and name in floors and value < floors[name]:
+                raise ValueError(
+                    f"Invalid KDF cost: {name}={value} (must be >= {floors[name]}, the weakest "
+                    "frozen profile; pass allow_weak=True to accept a weaker one on purpose)")
 
     @staticmethod
     def _password_bytes(password, normalize=None):
@@ -542,6 +601,33 @@ class Cryptor:
     def _binds_header(self, suite):
         """Whether chunks of cipher suite ``suite`` authenticate their header."""
         return self.AAD_SUITE is not None and suite >= self.AAD_SUITE
+
+    def _refuse_header_copy(self, plain):
+        """Return ``plain``, unless it starts with the copy of a chunk header.
+
+        For the ciphers without associated data (Fernet, NaCl), the suites
+        which bind the header (``AAD_SUITE`` and later) put a *copy* of it in
+        front of the data. The suite-0 path does not know that copy, so an
+        attacker who rewrites the format and suite words of a chunk to 0 would
+        get it accepted as a legacy chunk (no check of the sequence, and
+        :meth:`header_aad` left in front of the data). A genuine suite-0
+        plaintext never looks like that: a chunk of format 1 starts with the
+        byte 1, and a chunk of format 0 is the user's data, which would have to
+        begin with a 32 bytes header with a zero size, a suite >= ``AAD_SUITE``
+        and five zero words.
+
+        Raise :class:`AuthenticationError` (the header was modified) in that
+        case. Ciphers with associated data (``AES``, ``Tink``) do not need it:
+        the authentication fails by itself.
+        """
+        if self.AAD_SUITE is None or len(plain) < META_SIZE:
+            return plain
+        size, _format_version, suite, *reserved = META_STRUCT.unpack_from(plain)
+        if size == 0 and suite >= self.AAD_SUITE and not any(reserved):
+            raise AuthenticationError(
+                "Authentication failed: the header of a chunk was modified "
+                "(cipher suite rewritten to 0: downgrade attempt)")
+        return plain
 
     def _encrypt_aad(self, chunk, aad):
         """Encrypt ``chunk`` with ``aad`` as associated data (AEAD ciphers)."""
@@ -923,7 +1009,7 @@ class EncryptFile(BaseStream):
         chunk by chunk; the end-of-stream marker, which proves that nothing was
         cut, is only checked at the end. Do not act on what you read (extract,
         parse, execute, delete the source...) until the end was reached without
-        error, or call :meth:`verify` first. See ``docs/SECURITY_NOTES.md``.
+        error, or call :meth:`verify` first.
         """
         if cryptor is not None and not isinstance(cryptor, str):
             raise TypeError(f"Invalid cryptor: {cryptor!r} "
@@ -1039,7 +1125,13 @@ class EncryptFile(BaseStream):
 
     @classmethod
     def cryptor_factory(self, name=None):
-        """Get cryptor from name"""
+        """Get cryptor from name.
+
+        Raise :class:`ValueError` if no entry point (or more than one) has this
+        name, and :class:`TypeError` if the one found is not a subclass of
+        :class:`Cryptor`. This only checks the *type* of what is loaded: installing
+        a distribution which registers a cryptor is installing code you trust.
+        """
         if name is None:
             return self._imp_metadata.entry_points(group='cofferfile.cryptor')
         else:
@@ -1047,8 +1139,15 @@ class EncryptFile(BaseStream):
             if len(crpt) != 1:
                 # A bad configuration argument: ValueError, not IndexError.
                 raise ValueError(f"Problem loading {name} : found {len(crpt)} matches")
-            return next(iter(crpt)).load()
-            # ~ return tuple(crpt)[0].load()
+            entry_point = next(iter(crpt))
+            cryptor = entry_point.load()
+            # Any installed distribution can declare an entry point in this group: do
+            # not call whatever it points to (finding F-13). It must be a Cryptor class.
+            if not (isinstance(cryptor, type) and issubclass(cryptor, Cryptor)):
+                raise TypeError(
+                    f"Invalid cryptor {name!r}: entry point {entry_point.value!r} "
+                    "is not a subclass of cofferfile.Cryptor")
+            return cryptor
 
     def _init_write(self, filename):
         self.name = filename
@@ -1261,9 +1360,13 @@ class EncryptFile(BaseStream):
         dest = os.fsdecode(filename)
         if nofollow and os.path.islink(dest):
             raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), dest)
+        if os.path.isdir(dest):
+            # Same error as without atomic, at once: not after all the data was written
+            raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), dest)
         directory = os.path.dirname(os.path.abspath(dest))
-        fd, tmp = tempfile.mkstemp(dir=directory,
-            prefix='.' + os.path.basename(dest) + '.', suffix='.tmp')
+        # A short, fixed name: it must not embed the destination's name, which may
+        # already be as long as the file system allows (finding v2-C-5).
+        fd, tmp = tempfile.mkstemp(dir=directory, prefix='.coffer-', suffix='.tmp')
         try:
             fileobj = os.fdopen(fd, 'wb')
         except BaseException:

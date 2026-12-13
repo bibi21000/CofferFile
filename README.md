@@ -21,5 +21,15 @@ This is the main library.
 Look at https://github.com/bibi21000/NaclFile, https://github.com/bibi21000/FernetFile,
 https://github.com/bibi21000/TinkFile or https://github.com/bibi21000/AesFile for implementations with cryptograhics tools.
 
+## Security
+
+* Read [SECURITY.md](SECURITY.md): how to report a vulnerability, what is protected and what is not.
+* **Upgrading from 1.x**: 2.0 is a major release, the files it writes can not be read by 1.0.x
+  ([UPGRADING.md](UPGRADING.md)).
+* Opening a file you do not trust: lower `max_chunk_size`, and do not act on the data before the end
+  of the file was read without error.
+* Extracting an untrusted tar archive needs a patched Python (3.9.23, 3.10.18, 3.11.13, 3.12.11,
+  3.13.4 or later): the `tarfile` filters could be bypassed before (CVE-2025-4517 and related).
+
 Look at documentation : https://bibi21000.github.io/CofferFile.
 

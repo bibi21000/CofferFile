@@ -15,11 +15,67 @@ Three independent things are versioned:
 | cipher suite (algorithm, nonce layout, header authentication...) | header word 2 of every chunk | `Cryptor.SUITE_VERSION` (1 for aes, fernet, nacl and tink) | all versions |
 | key derivation profile  | **nowhere** - your application keeps it | strongest profile | all profiles, `derive(profile=n)` |
 
+| release | writes (chunk format / cipher suite) | reads |
+|---------|--------------------------------------|-------|
+| before 1.0.0 | 0 / 0 | 0 / 0 |
+| 1.0.x   | 1 / 0 | chunk formats 0 and 1, suite 0 |
+| **2.0.0** | 1 / **1** | everything above, and suite 1 |
+
+The bytes are described in [FORMAT.md](FORMAT.md).
+
 ---
 
 ## For application developers
 
-### What changed
+### Which release are you coming from?
+
+| you use | read |
+|---------|------|
+| **1.0.x** (`cofferfile`, `fernetfile`, `naclfile`, `tinkfile` 1.0.x or `aesfile` 1.0.0) | [Upgrading from 1.0.x to 2.0](#upgrading-from-10x-to-20) |
+| a release **before 1.0** (files without format versions) | [Upgrading from a release before 1.0](#upgrading-from-a-release-before-10), then the 1.0.x section above it: 2.0 is where you end up |
+
+### Upgrading from 1.0.x to 2.0
+
+2.0 is a **major** release because the files it writes can not be read by 1.0.x.
+What changes in the files: **cipher suite 1**, which authenticates the chunk header
+(see [How the header is authenticated](#how-the-header-is-authenticated)). The chunk
+format (1) and the key derivation are unchanged.
+
+| | file written by 1.0.x | file written by 2.0 |
+|---|---|---|
+| read by **2.0** | yes | yes |
+| read by **1.0.x** | yes | **no**: `UnsupportedVersionError: Unsupported cipher suite 1` (the read fails, nothing is returned silently) |
+
+Also checked with the published 1.0.x packages:
+
+* **Appending (`"ab"`) with 2.0 to a file written by 1.0.x** gives a file with two
+  suites (`read_format_info(path).suite_versions == (0, 1)`). 2.0 reads it, 1.0.x
+  raises `UnsupportedVersionError` when it reaches the first suite 1 chunk. Do not
+  append with 2.0 to a file which 1.0.x programs still read.
+* **The 1.0.x cipher packages running on the 2.0 `cofferfile`** keep working and keep
+  writing suite 0, so upgrading `cofferfile` alone does not change any file. The 2.0
+  cipher packages require `cofferfile>=2.0.0,<3`: upgrade them together
+  (`pip install -U cofferfile fernetfile`).
+* **Keys derived from a password are the same**: the default profile of every cipher
+  and the frozen profiles are unchanged, the same password and salt give the same
+  key. Nothing to do with `derive()` (it only validates its arguments more strictly,
+  see below).
+
+What to do:
+
+1. Upgrade every program which **reads** the files, then the programs which **write**
+   them ([Deployment order](#deployment-order-readers-first)).
+2. Rewrite the files you want protected, at your pace. A file written by 1.0.x stays
+   readable, but its headers stay unauthenticated until it is rewritten
+   ([recipe](#finding-and-rewriting-the-old-files): the files to rewrite are the ones
+   with `0 in info.suite_versions`).
+3. When no file contains format 0 chunks any more, use
+   [strict mode](#strict-mode) (`allow_legacy=False`).
+
+The other changes of 2.0 are listed in [Other behaviour changes](#other-behaviour-changes)
+and [Hardening from the security audits](#hardening-from-the-security-audits-of-2026-12).
+
+### Upgrading from a release before 1.0
 
 * **Files written now use chunk format 1**: the order of the chunks, their
   number and the end of the file are authenticated. Truncated, reordered,
@@ -41,7 +97,7 @@ Three independent things are versioned:
 
 A release **without** format versions reads a format 1 file *without error*, but
 returns polluted data (26 extra bytes per chunk). A release **with** format
-versions but without cipher suite 1 refuses the new files with
+versions but without cipher suite 1 (**any 1.0.x**) refuses the new files with
 `UnsupportedVersionError` ("newer release"). So:
 
 1. upgrade every program which **reads** the files;
@@ -103,10 +159,17 @@ same results as before.
 import cofferfile
 
 info = cofferfile.read_format_info(path)      # no key needed, reads headers only
-info.format_versions    # e.g. (0,), (1,) or (0, 1) for a legacy file appended to
-info.has_legacy         # True: rewrite it
-info.is_current         # True: nothing to do
+info.format_versions    # chunk formats: e.g. (0,), (1,) or (0, 1) for a legacy file appended to
+info.suite_versions     # cipher suites: (0,) written by 1.0.x, (1,) by 2.0, (0, 1) mixed
+info.has_legacy         # True: it has format 0 chunks
+info.is_current         # True: only the current chunk FORMAT (says nothing about the suite!)
+
+needs_rewrite = info.has_legacy or 0 in info.suite_versions
 ```
+
+`is_current` only looks at the chunk format: a file written by 1.0.x (format 1,
+suite 0) is `is_current` but its headers are not authenticated. Rewrite the files
+for which `needs_rewrite` is true.
 
 Rewrite, streaming (the plaintext is never entirely in memory), with the same
 or a new key:
@@ -137,9 +200,15 @@ The same works with `aesfile.zstd`, `aesfile.tar` (extract and re-add the member
 
 The size word of the header is not part of it (it is not known before the data
 is encrypted, and a wrong size cuts the chunk at the wrong place, which fails
-the authentication anyway).
+the authentication anyway). The reserved words (3 to 7) are not authenticated
+either: the readers ignore them.
 
-Files written by the previous releases (suite 0) are still read, but their header
+For Fernet and NaCl, a suite 0 chunk whose decrypted data starts with the copy of a
+header is **refused** (`AuthenticationError`, since 2.0): that is what a suite 1
+chunk looks like when both its format and suite words were rewritten to 0 to get it
+read as a legacy chunk. aes and tink fail the authentication by themselves.
+
+Files written by 1.0.x and earlier releases (suite 0) are still read, but their header
 **stays unauthenticated**: for them, the copy of the format version inside the
 data (format 1) is the only protection. **Rewrite them** (see above) to get the
 protection. A file deliberately written with `format_version=0` is
@@ -154,7 +223,7 @@ aesfile.open(path, "rb", aes_key=key, allow_legacy=False)   # LegacyFormatError 
 ```
 
 With suite 1 files, a chunk relabelled as legacy is already refused
-(`AuthenticationError`) whatever `allow_legacy` is. The strict mode is still
+(`AuthenticationError`, with the four ciphers since 2.0) whatever `allow_legacy` is. The strict mode is still
 needed to refuse the files of the previous releases (their header is not
 authenticated, see the downgrade attack described in [FORMAT.md](FORMAT.md)) and
 the files written on purpose with `format_version=0`.
@@ -178,19 +247,10 @@ The errors of the crypto backends (`InvalidToken`, `CryptoError`, `TinkError`,
 **also an instance of the original error** (and its `__cause__`), so an existing
 `except InvalidToken` still works.
 
-### Other behaviour changes in this release
+### Other behaviour changes
 
-* `open(path, "wb", ...)` validates the key and `chunk_size` **before** opening
-  (and truncating) the file; `AesCryptor` checks the key length at once.
-* `chunk_size` must be a positive integer, at most 32 MiB.
-* Encrypted chunks larger than 64 MiB are refused when reading
-  (`Cryptor(max_chunk_size=...)` to change the limit of a reader).
-* Writing no data now produces a readable file (one end-of-stream chunk).
-* `extractall()` of the tar classes uses `tarfile.data_filter` by default; for an
-  archive you trust, `extractall(path, filter="fully_trusted")`. On a Python
-  without extraction filter (before 3.9.17, 3.10.12, 3.11.4), `extract()` and
-  `extractall()` raise `UnsafeExtractionError` unless you pass `unsafe=True`
-  for an archive you trust.
+**New in 2.0** (checked against the published 1.0.x):
+
 * New options of every `open()` and constructor: `atomic=True` (write to a
   temporary file, renamed when closed), `verify_append` (default `True`: check
   the key and the end of the file before appending), `permissions` (mode of the
@@ -200,14 +260,35 @@ The errors of the crypto backends (`InvalidToken`, `CryptoError`, `TinkError`,
   accepting a partial file.
 * The `tar` classes of every cipher now honour `chunk_size` (it was replaced by
   the default).
+* `max_chunk_size`, `derive(allow_weak=...)`, the new floors of `derive()`, the
+  name of the temporary file of `atomic=True`, `cryptor_factory()` refusing what
+  is not a `Cryptor` and the `UnpatchedTarfileWarning` are described in
+  [Hardening from the security audits](#hardening-from-the-security-audits-of-2026-12).
 * `TinkCryptor.derive()` accepts `normalize` and refuses an empty password, like
   the other ciphers.
+* `AesFile` copies a `bytearray` / `memoryview` key when the file is opened: wiping
+  your buffer afterwards no longer changes the key used.
+* `extract()` / `extractall()` of the tar classes raise `UnsafeExtractionError` on a
+  Python without extraction filter (before 3.9.17, 3.10.12, 3.11.4) unless you pass
+  `unsafe=True` for an archive you trust.
 
-### Hardening from the security audit of 2026-12
+**Already in 1.0.x** (it matters if you come from an older release):
 
-The full report lives in [AUDITS.md](AUDITS.md). None of the changes below
-touches the file format or the frozen KDF profiles: old files and old keys
-stay readable.
+* `open(path, "wb", ...)` validates the key and `chunk_size` **before** opening
+  (and truncating) the file; `AesCryptor` checks the key length at once.
+* `chunk_size` must be a positive integer, at most 32 MiB.
+* Encrypted chunks larger than 64 MiB are refused when reading
+  (`Cryptor(max_chunk_size=...)` to change the limit of a reader).
+* Writing no data now produces a readable file (one end-of-stream chunk).
+* `extractall()` of the tar classes uses `tarfile.data_filter` by default; for an
+  archive you trust, `extractall(path, filter="fully_trusted")`.
+
+### Hardening from the security audits of 2026-12
+
+New in 2.0 (checked against the published 1.0.x). The full reports live in
+[AUDITS.md](AUDITS.md). Apart from cipher suite 1 described above, none of the
+changes below touches the file format or the frozen KDF profiles: old files and
+old keys stay readable.
 
 1. **New files default to mode 0600** (finding F-5 — **implemented**). A new
    file used to inherit the process umask, which is usually 0644: encrypted
@@ -217,10 +298,16 @@ stay readable.
 2. **`derive()` validates its inputs** (findings F-1 and F-2 —
    **implemented**). A caller-supplied salt must be bytes-like and at least
    `salt_len` bytes long (an empty or too-short salt used to be accepted), and
-   the scrypt cost overrides are floored (`N >= 2**10`, `r >= 8`, `p >= 1`):
-   `N=2` used to silently derive a weak key. The frozen profiles all sit above
-   the floor; the known-answer tests of `tests/test_kdf.py` keep every profile
-   stable.
+   the explicit cost overrides are refused below the **weakest frozen profile**
+   of the cipher (finding v2-C-3): scrypt `N >= 2**14`, `r >= 8`, `p >= 1`
+   (engine, AesFile, TinkFile); argon2id `iterations >= 1` and
+   `memory_cost >= 64 MiB` (FernetFile); `ops >= 3` and `mem >= 256 MiB`
+   (NaclFile). `N=2` used to silently derive a weak key, and the first floor
+   (`N >= 2**10`) was still 16 times weaker than the oldest profile. Only the
+   overrides you pass are checked, never the profiles. **A key you derived with an
+   explicit weak override is still the same key**: pass `allow_weak=True` to
+   `derive()` to get it again (`Cryptor.kdf_floors()` tells the floors). The
+   known-answer tests of `tests/test_kdf.py` keep every profile stable.
 3. **Cleaner error paths** (findings F-6 and F-8 — **implemented**). An
    unknown cryptor name now raises `ValueError` (was a bare `IndexError`), a
    cryptor passed as a class raises `TypeError`, a call with neither filename
@@ -234,7 +321,41 @@ stay readable.
    silently dropped (a typo changed nothing); it now raises `TypeError`. The
    per-mode filtering of valid parameters (e.g. `CParameter` in read mode) is
    unchanged and intended.
-5. **`allow_legacy=False` will become the default** (finding F-3, the only
+5. **A suite 0 downgrade of Fernet and NaCl chunks is refused** (finding v2-C-1 —
+   **implemented**). Rewriting the format and suite words of a suite 1 chunk to 0
+   used to get it accepted as a legacy chunk, without any check of the sequence
+   (aes and tink were not affected). It now raises `AuthenticationError`. Nothing
+   which is written changes.
+6. **`max_chunk_size` is reachable from the cipher packages** (finding v2-C-2 —
+   **implemented**). A reader allocates a chunk *before* it can authenticate it, and
+   the only cap (64 MiB) could not be lowered through `open()` or the classes: it
+   is now an option of `open()`, of the `XxxFile` classes and of their `zstd` and
+   `tar` layers. Lower it for files you do not trust (`max_chunk_size=1024 * 1024`
+   if you know the `chunk_size` they were written with: a bigger chunk is then
+   refused with `ValueError`). The default is unchanged.
+7. **`atomic=True` works with every valid name** (finding v2-C-5 —
+   **implemented**). The temporary file is `.coffer-XXXXXXXX.tmp` in the destination
+   directory: its name no longer embeds the destination's, which failed with
+   `ENAMETOOLONG` for names of more than 241 bytes. A destination which is a
+   directory raises `IsADirectoryError` when the file is opened (it was raised at
+   `close()`, after all the data was written). A temporary file left by a crash is
+   no longer recognisable by its name: it is a `.coffer-*.tmp` of the directory.
+8. **`AesCryptor.derive(key_len=...)` must be 16, 24 or 32** (finding v2-A-2 —
+   **implemented**): it used to return a key which the constructor then refused.
+9. **A cryptor entry point must be a `Cryptor` class** (finding F-13 —
+   **implemented**). Any installed distribution can register an entry point in the
+   `cofferfile.cryptor` group, and what it pointed to used to be called as it was.
+   `cryptor_factory()` now raises `TypeError` unless it is a subclass of
+   `Cryptor`. It checks the type only: installing a package which registers a
+   cipher is still installing code you trust.
+10. **Warning on a Python with bypassable tar filters** (finding v2-C-12 —
+    **implemented**). `filter="data"` could be bypassed (CVE-2025-4517 and related)
+    before Python 3.9.23, 3.10.18, 3.11.13, 3.12.11 and 3.13.4: `extract()` and
+    `extractall()` of the tar classes emit an `UnpatchedTarfileWarning` there
+    (`warnings.simplefilter("ignore", UnpatchedTarfileWarning)` to silence it for
+    archives which are yours). Run a patched Python for archives you do not fully
+    trust.
+11. **`allow_legacy=False` will become the default** (finding F-3, the only
    medium-severity attack found — **still planned**). While the default is
    `True`, a file written by a previous release (suite 0, unauthenticated
    header) can be used for a downgrade attack. Before the flip, rewrite your
@@ -282,7 +403,7 @@ broken.
    `tests/test_compat_legacy.py` green. Add **golden files of the new format**
    to `tests/fixtures/` (see below), so that format 2 is itself protected when
    format 3 arrives.
-5. Document it in `docs/FORMAT.md`, and in the table at the top of this file.
+5. Document it in `FORMAT.md`, and in the table at the top of this file.
 6. **Deployment note**: a release without format 2 reads a format 2 file with
    `UnsupportedVersionError`, *unless* it predates the versions (it then returns
    garbage, as with format 1). Say in the release notes that readers must be
@@ -371,21 +492,36 @@ If the key format changes (e.g. a new key length), validate it in the cryptor's
 
 ### Golden files
 
-`tests/fixtures/legacy_v0/` holds the files written by the original release,
-described in `tests/legacy_cases.py`. They are committed and never regenerated.
-For a new format, create a sibling directory (`current_v2/`) from the release
-which introduces it, with a generator next to `generate_legacy.py` which refuses
-to run on any other release, and a test file modeled on `test_compat_legacy.py`.
+Three sets of files, all committed and **never regenerated**, one per generation
+of files in the wild (test keys only, described in `tests/legacy_cases.py`):
+
+| directory | written by | chunk format / suite | tests |
+|-----------|-----------|----------------------|-------|
+| `tests/fixtures/legacy_v0/` | the original release (before 1.0) | 0 / 0 | `test_compat_legacy.py` |
+| `tests/fixtures/release_1x/` | the published 1.0.x packages | 1 / 0 | `test_compat_releases.py` |
+| `tests/fixtures/release_2_0/` | 2.0.0 | 1 / 1 | `test_compat_releases.py` |
+
+`release_1x` and `release_2_0` are made with `tests/fixtures/generate_release.py`,
+run in a clean environment where the **released** packages are installed (it
+refuses any other major version, and a directory which already holds files);
+`RELEASE.txt` records the versions. For a new format or suite, add a sibling
+directory (`release_2_1/`, `release_3_0/`...) from the release which introduces it,
+extend `SUITE` in `tests/test_compat_releases.py`, and keep the older directories.
+`legacy_v0` was written by `tests/fixtures/generate_legacy.py`, which only runs on
+the original sources.
 
 ### Checklist before a release which changes anything persistent
 
 - [ ] No existing profile, format or suite was edited (`git diff` on `formats.py`,
       `KDF_PROFILES`, `_decrypt_suite_*`).
 - [ ] `pytest tests` is green, including `test_compat_legacy.py` and `test_kdf.py`.
-- [ ] Golden files of the new version were added.
+- [ ] Golden files of the new version were added (`generate_release.py`).
 - [ ] A cipher change keeps `_decrypt_suite_<n>` for every previous suite and
       the files of the previous suites still read (golden files).
-- [ ] `docs/FORMAT.md` and this file describe the change.
+- [ ] `FORMAT.md` and this file describe the change.
+- [ ] The version number was bumped in `pyproject.toml`, and the `cofferfile>=`
+      bound of every cipher package matches the release which provides what they
+      need. Publish `cofferfile` first, then the cipher packages.
 - [ ] The planned hardening items of [AUDITS.md](AUDITS.md) which ship in this
       release are implemented, documented above and in the release notes.
 - [ ] The release notes say which readers must be upgraded first.

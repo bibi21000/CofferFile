@@ -270,10 +270,10 @@ def test_negative_seek_is_clamped_like_gzip(cipher):
 
 
 CHEAP = {  # light parameters: the defaults cost hundreds of MiB
-    "aes": dict(N=2 ** 10),
-    "tink": dict(N=2 ** 10),
-    "fernet": dict(iterations=1, lanes=1, memory_cost=64),
-    "nacl": dict(ops=1, mem=8192, algo="argon2id"),
+    "aes": dict(N=2 ** 10, allow_weak=True),
+    "tink": dict(N=2 ** 10, allow_weak=True),
+    "fernet": dict(iterations=1, lanes=1, memory_cost=64, allow_weak=True),
+    "nacl": dict(ops=1, mem=8192, algo="argon2id", allow_weak=True),
 }
 
 

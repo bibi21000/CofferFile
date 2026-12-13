@@ -82,7 +82,7 @@ def make_key(name):
     if name == "tink":
         import tinkfile
         # small scrypt cost : this is a test key, not a password
-        return tinkfile.TinkCryptor.derive("test-password", N=2 ** 10)[1]
+        return tinkfile.TinkCryptor.derive("test-password", N=2 ** 10, allow_weak=True)[1]
     raise KeyError(name)
 
 

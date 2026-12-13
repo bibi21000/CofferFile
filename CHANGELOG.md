@@ -7,11 +7,40 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+
+## [2.0.0] - 2026/12/13
+
 ### Added
+
+- Cipher suite 1: the header of every chunk (format and suite words) is authenticated by aes, fernet, nacl and tink. See FORMAT.md.
+- New options of `open()` and of the constructors: `atomic`, `verify_append` (default `True`), `permissions` and `nofollow`.
+- `AuthenticationError`, `UnsafeExtractionError`, `authentication_error()`, `SafeExtractionMixin` and `AbortOnErrorMixin`; `Cryptor._refuse_header_copy()`.
+- Golden files written by the published 1.0.x and by 2.0 (`tests/fixtures/release_1x`, `release_2_0`), and their tests.
+- `Cryptor.kdf_floors()` and `derive(allow_weak=...)`; `UnpatchedTarfileWarning`, emitted when the tar classes extract on a Python whose extraction filters are bypassable (finding v2-C-12: before 3.9.23, 3.10.18, 3.11.13, 3.12.11 and 3.13.4).
+- `SECURITY.md` (supported versions, private reporting of vulnerabilities, what is and is not protected); GitHub Actions pinned by commit SHA and kept up to date by `dependabot.yml`.
 
 ### Changed
 
-### Removed
+- **Files written by 2.0 can not be read by 1.0.x** (`UnsupportedVersionError: Unsupported cipher suite 1`): cipher suite 1 is written by default. 2.0 reads every file written by 1.0.x and by the original release. Appending with 2.0 to a 1.0.x file makes it unreadable by 1.0.x. Upgrade the readers first: look at UPGRADING.md.
+- New files are created with mode 0600 whatever the umask (use `permissions=` for another mode). Existing files are never touched.
+- `derive()` validates its inputs: a salt must be bytes-like and at least `salt_len` bytes, and explicit cost overrides are floored (see the floors below). Keys derived with the default or the frozen profiles are unchanged.
+- A wrong key or modified data raises `AuthenticationError`, which is also an instance of the error of the crypto backend (existing `except` clauses still work).
+- An exception leaving the `with` block of a writer aborts the file: a reader reports it as truncated (`TruncatedError`) instead of accepting a partial file.
+- An unknown cryptor name raises `ValueError` (was `IndexError`), a cryptor given as a class `TypeError`, no filename and no fileobj `ValueError`; `write_buffer_size` is validated before the file is opened.
+- Invalid zstd option keys raise `TypeError` (they were silently dropped).
+- The tar classes honour `chunk_size`.
+- Explicit KDF cost overrides of `derive()` below the weakest frozen profile of the cipher are refused (finding v2-C-3): scrypt `N >= 2**14`, argon2id `memory_cost >= 64 MiB`, NaCl `ops >= 3` and `mem >= 256 MiB`. `allow_weak=True` accepts them and gives the same key. The profiles are untouched.
+- `atomic=True` writes `.coffer-XXXXXXXX.tmp` instead of a name built from the destination, and a destination which is a directory raises `IsADirectoryError` when the file is opened, not when it is closed.
+- `EncryptFile.cryptor_factory()` raises `TypeError` for an entry point which is not a subclass of `Cryptor` (finding F-13).
+
+### Fixed
+
+- Security (v2-C-1): Fernet and NaCl refuse a chunk whose format and suite words were both rewritten to 0 (it was accepted as a legacy chunk, without any check of the sequence). Reading side only: nothing which is written changes.
+- `atomic=True` failed with `ENAMETOOLONG` for a destination name of more than 241 bytes (finding v2-C-5).
+
+### Documentation
+
+- FORMAT.md rewritten (suite 1, layout of every cipher; the layout of NaCl was wrong), UPGRADING.md has a 1.0.x to 2.0 section; the dangling references to `docs/` are removed.
 
 
 ## [1.0.1] - 2026/12/07

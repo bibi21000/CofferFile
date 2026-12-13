@@ -13,7 +13,7 @@ Rules, to keep every old key reachable:
   default; the old profiles stay available with ``derive(..., profile=N)``;
 * applications should store the profile number next to the salt.
 
-See ``docs/UPGRADING.md``.
+See ``UPGRADING.md``.
 """
 from cofferfile.errors import UnsupportedVersionError
 

@@ -269,32 +269,28 @@ def test_downgrade_00_is_refused_by_the_aead_ciphers(cipher):
     """AES-OCB and Tink pass the header as associated data: even with the default
     allow_legacy=True a rewritten header fails the authentication."""
     if cipher.name not in ("aes", "tink"):
-        pytest.skip("Fernet / NaCl embed a copy of the header: see the xfail test below")
+        pytest.skip("Fernet / NaCl embed a copy of the header: see the test below")
     blob = rewrite_headers(cipher.encrypt(PAYLOAD, chunk_size=CS), 0, 0)
     with pytest.raises(AuthenticationError):
         cipher.decrypt(blob)
 
 
-def test_downgrade_00_must_be_refused_by_default(cipher, request):
-    """FINDING v2-C-1 (refines F-3), OPEN for Fernet and NaCl.
+def test_downgrade_00_must_be_refused_by_default(cipher):
+    """FINDING v2-C-1 (refines F-3), FIXED.
 
-    Rewriting BOTH header words to 0 makes the reader take the suite-0 path, which
-    does not check the header copy embedded in the plaintext: every chunk is then
-    accepted as a legacy chunk (no sequence checks) with a 58-byte inner header
-    prepended to its data. Chunks can then be removed, reordered or imported from
-    another file with the same key. Expected: the reader refuses it.
+    Rewriting BOTH header words to 0 used to make the Fernet and NaCl readers take
+    the suite-0 path, which did not check the header copy embedded in the
+    plaintext: every chunk was accepted as a legacy chunk (no sequence checks) with
+    a 58-byte inner header prepended to its data. The suite-0 path now refuses a
+    plaintext which starts with the copy of a header (``Cryptor._refuse_header_copy``).
     """
-    if cipher.name in ("fernet", "nacl"):
-        request.applymarker(pytest.mark.xfail(strict=True, reason="v2-C-1: suite-0 downgrade accepted"))
     blob = rewrite_headers(cipher.encrypt(PAYLOAD, chunk_size=CS), 0, 0)
     with pytest.raises(CofferError):
         cipher.decrypt(blob)
 
 
-def test_forged_removal_after_downgrade_must_not_be_accepted(cipher, request):
-    """Same finding, impact version: drop the end marker and a data chunk."""
-    if cipher.name in ("fernet", "nacl"):
-        request.applymarker(pytest.mark.xfail(strict=True, reason="v2-C-1: truncation after downgrade accepted"))
+def test_forged_removal_after_downgrade_must_not_be_accepted(cipher):
+    """Same finding (v2-C-1, FIXED), impact version: drop the end marker and a data chunk."""
     blob = rewrite_headers(cipher.encrypt(PAYLOAD, chunk_size=CS), 0, 0)
     chunks = split_chunks(blob)
     forged = b"".join(chunks[:1] + chunks[2:-1])  # no chunk 1, no end marker
@@ -334,30 +330,41 @@ def test_atomic_accepts_a_name_of_241_bytes(tmp_path, cipher):
     assert (tmp_path / name).exists()
 
 
-def test_atomic_must_accept_every_valid_destination_name(tmp_path, cipher, request):
-    """FINDING v2-C-5 (OPEN): a destination whose name is valid (<= NAME_MAX) but
-    longer than 241 bytes works with atomic=False and fails with atomic=True
-    (ENAMETOOLONG), because the temporary name embeds the destination's name."""
+def test_atomic_must_accept_every_valid_destination_name(tmp_path, cipher):
+    """FINDING v2-C-5 (FIXED): a destination whose name is valid (<= NAME_MAX) but
+    longer than 241 bytes worked with atomic=False and failed with atomic=True
+    (ENAMETOOLONG), because the temporary name embedded the destination's name. The
+    temporary name is now short and fixed (``.coffer-XXXXXXXX.tmp``)."""
     name_max = os.pathconf(tmp_path, "PC_NAME_MAX")
     if name_max < 255:
         pytest.skip("needs NAME_MAX >= 255")
     name = "b" * name_max
     cipher.mod.open(str(tmp_path / name), "wb", **cipher.key_kw).close()   # fine without atomic
     (tmp_path / name).unlink()
-    request.applymarker(pytest.mark.xfail(strict=True, reason="v2-C-5: atomic temp name too long", raises=OSError))
     cipher.mod.open(str(tmp_path / name), "wb", atomic=True, **cipher.key_kw).close()
     assert (tmp_path / name).exists()
+    assert [p.name for p in tmp_path.iterdir()] == [name]       # no temporary file left
 
 
-def test_atomic_to_a_directory_fails_at_close_and_leaves_nothing(tmp_path, cipher):
-    """Characterization: the error comes when the file is closed (after all the
-    data was written), and no temporary file is left behind."""
+def test_atomic_temporary_name_does_not_depend_on_the_destination(tmp_path, cipher):
+    f = cipher.mod.open(str(tmp_path / "some-destination.bin"), "wb", atomic=True, **cipher.key_kw)
+    try:
+        names = [p.name for p in tmp_path.iterdir()]
+        assert len(names) == 1
+        assert names[0].startswith(".coffer-") and names[0].endswith(".tmp")
+        assert "destination" not in names[0]
+    finally:
+        f.close()
+    assert [p.name for p in tmp_path.iterdir()] == ["some-destination.bin"]
+
+
+def test_atomic_to_a_directory_fails_at_once_and_leaves_nothing(tmp_path, cipher):
+    """FINDING v2-C-5 (second part, FIXED): the error used to come when the file was
+    closed, after all the data was written. It is raised by open(), like without atomic."""
     target = tmp_path / "adir"
     target.mkdir()
-    f = cipher.mod.open(str(target), "wb", atomic=True, **cipher.key_kw)
-    f.write(b"x")
     with pytest.raises(IsADirectoryError):
-        f.close()
+        cipher.mod.open(str(target), "wb", atomic=True, **cipher.key_kw)
     assert [p.name for p in tmp_path.iterdir()] == ["adir"]
 
 
@@ -469,12 +476,12 @@ def test_seek_in_write_mode_returns_the_new_position(cipher, request):
 
 # ------------------------------------------------- the public API of the wrappers
 
-def test_max_chunk_size_is_reachable_from_the_public_open(cipher, request):
-    """FINDING v2-C-2 (OPEN): the cap on the size of an *unauthenticated* chunk
+def test_max_chunk_size_is_reachable_from_the_public_open(cipher):
+    """FINDING v2-C-2 (FIXED): the cap on the size of an *unauthenticated* chunk
     (default 64 MiB, 240 MiB of RAM measured for one hostile AES chunk) can only be
     lowered through ``EncryptFile(cryptor=..., max_chunk_size=...)``: none of the
-    four ``open()`` / ``XxxFile`` accepts it."""
-    request.applymarker(pytest.mark.xfail(strict=True, reason="v2-C-2: not exposed by the wrappers", raises=TypeError))
+    four ``open()`` / ``XxxFile`` accepted it. They all do now (and so do their
+    ``tar`` and ``zstd`` layers, see ``test_max_chunk_size.py``)."""
     blob = cipher.encrypt(PAYLOAD, chunk_size=CS)
     with cipher.mod.open(KeepBytesIO(blob), "rb", max_chunk_size=1024, **cipher.key_kw) as f:
         assert f.read() == PAYLOAD
@@ -536,36 +543,51 @@ def cipher_cryptor(cipher):
 def _fast_derive_kwargs(name):
     """Cheapest accepted cost for a test (the production profiles are slow by design)."""
     if name == "fernet":
-        return {"iterations": 1, "lanes": 1, "memory_cost": 8}
+        return {"iterations": 1, "lanes": 1, "memory_cost": 8, "allow_weak": True}
     if name == "nacl":
-        return {"ops": 3, "mem": 8192}
-    return {"N": 2 ** 10}
+        return {"ops": 3, "mem": 8192, "allow_weak": True}
+    return {"N": 2 ** 10, "allow_weak": True}
 
 
-def test_derive_cost_floors_are_weak_characterization(cipher):
-    """CHARACTERIZATION (v2-C-3, Low): the floors added for F-2 only stop the absurd.
-    scrypt accepts N=2**10 (1 MiB of RAM) and the argon2 paths (Fernet, NaCl) have
-    no project floor at all (t=1, m=8 KiB is derived in ~1 ms). Update when the
-    floors are raised."""
+def test_derive_cost_floors_are_the_weakest_frozen_profile(cipher):
+    """FINDING v2-C-3 (FIXED): the floors added for F-2 only stopped the absurd
+    (scrypt N=2**10 = 1 MiB; none at all for Fernet and NaCl). Every cipher now floors
+    its cost parameters at the weakest frozen profile it ever shipped, and
+    ``allow_weak=True`` lifts the floor on purpose."""
     cls = type(cipher_cryptor(cipher))
-    salt = os.urandom(cls.kdf_params()["salt_len"])
-    _salt, key = cls.derive("password", salt=salt, **_fast_derive_kwargs(cipher.name))
-    assert key
+    floors = cls.kdf_floors()
+    assert floors and set(floors) == set(cls.KDF_FLOOR_KEYS)
+    profiles = [cls.KDF_PROFILES.params(n) for n in cls.KDF_PROFILES.numbers]
+    for key, floor in floors.items():
+        assert floor == min(p[key] for p in profiles if key in p)
+        cls._check_kdf_floors(**{key: floor})                      # at the floor: accepted
+        if floor > 1:
+            with pytest.raises(ValueError, match="allow_weak"):
+                cls._check_kdf_floors(**{key: floor - 1})          # just below: refused
+            cls._check_kdf_floors(allow_weak=True, **{key: floor - 1})
+    cls._check_kdf_floors(**{key: None for key in floors})         # None = take the profile's
+    with pytest.raises(ValueError, match="allow_weak"):
+        cls.derive("pw", **{k: v for k, v in _below_floor(cls).items()})
+
+
+def _below_floor(cls):
+    """One cost override just below the floor of the first floored parameter."""
+    key = cls.KDF_FLOOR_KEYS[0]
+    return {key: max(cls.kdf_floors()[key] - 1, 0)}
 
 
 # ---------------------------------------------------- the key survives its caller
 
-def test_wiping_the_callers_key_buffer_after_opening_changes_nothing(cipher, request):
-    """FINDING v2-A-1 (OPEN, AesFile only): AesFile keeps a *reference* to a
-    bytearray / memoryview key and builds the AES object at every chunk. A caller
-    who zeroes its buffer after opening the file (good hygiene) silently gets a file
-    encrypted with an all-zero key. Every other cipher copies the key at once."""
+def test_wiping_the_callers_key_buffer_after_opening_changes_nothing(cipher):
+    """FINDING v2-A-1 (AesFile only), FIXED: AesFile used to keep a *reference* to a
+    bytearray / memoryview key and to build the AES object at every chunk. A caller
+    who zeroes its buffer after opening the file (good hygiene) silently got a file
+    encrypted with an all-zero key. The key is now copied at once, like the other
+    ciphers do."""
     make = {"aes": lambda: bytearray(os.urandom(32)), "fernet": lambda: bytearray(make_key("fernet")),
             "nacl": lambda: bytearray(os.urandom(32)), "tink": None}[cipher.name]
     if make is None:
         pytest.skip("Tink keysets are str: immutable")
-    if cipher.name == "aes":
-        request.applymarker(pytest.mark.xfail(strict=True, reason="v2-A-1: key aliasing"))
     key = make()
     original = bytes(key)
     buf = KeepBytesIO()

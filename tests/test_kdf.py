@@ -98,7 +98,7 @@ def test_profiles_are_frozen(kdf):
     assert profiles.numbers == tuple(sorted(kdf["frozen"]))
     for number, expected in kdf["frozen"].items():
         assert profiles.params(number) == expected, (
-            f"profile {number} was edited: add a new profile instead (docs/UPGRADING.md)")
+            f"profile {number} was edited: add a new profile instead (UPGRADING.md)")
 
 
 def test_default_is_the_strongest_profile(kdf):
@@ -141,10 +141,10 @@ def test_default_costs_at_least_as_much_as_every_older_profile(kdf):
 
 # cheap parameters: tests of the logic do not need the real cost
 CHEAP = {
-    "aes": dict(N=2 ** 10),
-    "fernet": dict(memory_cost=64),
-    "nacl": dict(ops=1, mem=8192),
-    "tink": dict(N=2 ** 10),
+    "aes": dict(N=2 ** 10, allow_weak=True),
+    "fernet": dict(memory_cost=64, allow_weak=True),
+    "nacl": dict(ops=1, mem=8192, allow_weak=True),
+    "tink": dict(N=2 ** 10, allow_weak=True),
 }
 
 

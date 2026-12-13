@@ -1,6 +1,6 @@
 [project]
 name = "cofferfile"
-version = "1.0.1"
+version = "2.0.0"
 requires-python = ">= 3.9"
 readme = "README.md"
 description = "A python xxxFile like (ie GzipFile, BZ2File, ...) for manipulating encrypted files (Fernet, Nacl, ...)."
@@ -54,7 +54,7 @@ doc = ["pdoc"]
 [project.urls]
 HomePage = "https://github.com/bibi21000/CofferFile"
 Issues = "https://github.com/bibi21000/CofferFile/issues"
-Changelog = "https://github.com/bibi21000/CofferFile/blob/master/CHANGELOG.md"
+Changelog = "https://github.com/bibi21000/CofferFile/blob/main/CHANGELOG.md"
 Documentation = "https://bibi21000.github.io/CofferFile/"
 
 [build-system]

@@ -23,7 +23,7 @@ associated data, and files written before ``AAD_SUITE``, keep an
 unauthenticated header: only the copy of the version inside the payload
 (version 1) protects them.
 
-How to add a version 2: see ``docs/UPGRADING.md`` (section for maintainers).
+How to add a version 2: see ``UPGRADING.md`` (section for maintainers).
 In short: write a ``ChunkFormat`` subclass, decorate it with
 :func:`register_chunk_format`, and change ``CURRENT_FORMAT_VERSION``. Never
 modify or remove an existing format: it is needed to read old files.
