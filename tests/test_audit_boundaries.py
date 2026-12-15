@@ -464,11 +464,11 @@ def test_forward_seek_in_write_mode_writes_zeros(cipher):
     assert cipher.decrypt(buf.getvalue()) == b"ab" + b"\0" * 8 + b"cd"
 
 
-def test_seek_in_write_mode_returns_the_new_position(cipher, request):
-    """FINDING v2-C-10b (OPEN, Low): seek() returns ``self.offset``, which only counts
+def test_seek_in_write_mode_returns_the_new_position(cipher):
+    """FINDING v2-C-10b (FIXED, Low): seek() returned ``self.offset``, which only counts
     the bytes already flushed through the write buffer: after f.seek(10) it
-    returns 2 (the data written before), not 10, although tell() says 10."""
-    request.applymarker(pytest.mark.xfail(strict=True, reason="v2-C-10b: stale return value"))
+    returned 2 (the data written before), not 10, although tell() said 10. It flushes
+    the padding first (see also ``test_write_seek.py``)."""
     with cipher.mod.open(KeepBytesIO(), "wb", chunk_size=CS, **cipher.key_kw) as f:
         f.write(b"ab")
         assert f.seek(10) == 10

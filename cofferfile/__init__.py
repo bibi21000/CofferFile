@@ -1466,7 +1466,10 @@ class EncryptFile(BaseStream):
         Returns the new file position.
 
         Note that seeking is emulated, so depending on the parameters,
-        this operation may be extremely slow.
+        this operation may be extremely slow. In write mode a forward seek
+        **writes** zero bytes up to the new position, like ``gzip``:
+        ``seek(2 ** 40)`` produces a file of that size (encrypted), so never
+        pass it an offset you do not control.
         """
         # ~ self._check_can_seek()
         if self.mode == WRITE:
@@ -1485,6 +1488,10 @@ class EncryptFile(BaseStream):
             for i in range(count // self._buffer_size):
                 self.write(chunk)
             self.write(b'\0' * (count % self._buffer_size))
+            # The last of the padding is still in the write buffer: flush it, so
+            # that self.offset, which is returned, is the new position (what
+            # tell() says) and not the number of bytes flushed before (v2-C-10).
+            self._buffer.flush()
 
         elif self.mode == READ:
             self._check_not_closed()

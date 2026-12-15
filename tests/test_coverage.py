@@ -464,9 +464,6 @@ def test_encryptfile_write_seek():
     efile.close()
 
 
-@pytest.mark.xfail(strict=True, reason="seek() in write mode returns a stale "
-    "offset : the zero padding is still buffered (tell() flushes, seek() "
-    "does not)")
 def test_encryptfile_write_seek_return_value():
     efile = DummyFile(fileobj=io.BytesIO(), mode='wb', chunk_size=16,
         write_buffer_size=16)

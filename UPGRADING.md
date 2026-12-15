@@ -258,16 +258,15 @@ The errors of the crypto backends (`InvalidToken`, `CryptoError`, `TinkError`,
 * An exception leaving a `with` block of a writer aborts the file (no
   end-of-stream chunk), so a reader reports it as truncated instead of
   accepting a partial file.
-* The `tar` classes of every cipher now honour `chunk_size` (it was replaced by
-  the default).
+* The `tar` classes of AesFile, FernetFile and TinkFile now honour `chunk_size` (it
+  was replaced by the default; NaclFile already did).
 * `max_chunk_size`, `derive(allow_weak=...)`, the new floors of `derive()`, the
   name of the temporary file of `atomic=True`, `cryptor_factory()` refusing what
   is not a `Cryptor` and the `UnpatchedTarfileWarning` are described in
   [Hardening from the security audits](#hardening-from-the-security-audits-of-2026-12).
-* `TinkCryptor.derive()` accepts `normalize` and refuses an empty password, like
-  the other ciphers.
-* `AesFile` copies a `bytearray` / `memoryview` key when the file is opened: wiping
-  your buffer afterwards no longer changes the key used.
+* `derive()` of every cipher accepts `normalize=` (a Unicode normalization form,
+  for example `"NFC"`, applied to a `str` password before it is encoded; off by
+  default, so no key changes) and refuses an empty password (`ValueError`).
 * `extract()` / `extractall()` of the tar classes raise `UnsafeExtractionError` on a
   Python without extraction filter (before 3.9.17, 3.10.12, 3.11.4) unless you pass
   `unsafe=True` for an archive you trust.
@@ -285,7 +284,8 @@ The errors of the crypto backends (`InvalidToken`, `CryptoError`, `TinkError`,
 
 ### Hardening from the security audits of 2026-12
 
-New in 2.0 (checked against the published 1.0.x). The full reports live in
+New in 2.0 (checked against the published 1.0.x; items 5 and 7 are defects of code
+which was never published, found before the release). The full reports live in
 [AUDITS.md](AUDITS.md). Apart from cipher suite 1 described above, none of the
 changes below touches the file format or the frozen KDF profiles: old files and
 old keys stay readable.
@@ -325,7 +325,8 @@ old keys stay readable.
    **implemented**). Rewriting the format and suite words of a suite 1 chunk to 0
    used to get it accepted as a legacy chunk, without any check of the sequence
    (aes and tink were not affected). It now raises `AuthenticationError`. Nothing
-   which is written changes.
+   which is written changes. Found before the release: no published version was
+   affected (1.0.x has no cipher suite 1).
 6. **`max_chunk_size` is reachable from the cipher packages** (finding v2-C-2 —
    **implemented**). A reader allocates a chunk *before* it can authenticate it, and
    the only cap (64 MiB) could not be lowered through `open()` or the classes: it
@@ -339,7 +340,8 @@ old keys stay readable.
    `ENAMETOOLONG` for names of more than 241 bytes. A destination which is a
    directory raises `IsADirectoryError` when the file is opened (it was raised at
    `close()`, after all the data was written). A temporary file left by a crash is
-   no longer recognisable by its name: it is a `.coffer-*.tmp` of the directory.
+   a `.coffer-*.tmp` of the directory. `atomic` is new in 2.0: this was found before
+   the release and no published version had the problem.
 8. **`AesCryptor.derive(key_len=...)` must be 16, 24 or 32** (finding v2-A-2 —
    **implemented**): it used to return a key which the constructor then refused.
 9. **A cryptor entry point must be a `Cryptor` class** (finding F-13 —
@@ -355,7 +357,14 @@ old keys stay readable.
     (`warnings.simplefilter("ignore", UnpatchedTarfileWarning)` to silence it for
     archives which are yours). Run a patched Python for archives you do not fully
     trust.
-11. **`allow_legacy=False` will become the default** (finding F-3, the only
+11. **`seek()` in write mode returns the new position** (finding v2-C-10 —
+    **implemented**). It returned the number of bytes already flushed, so
+    `f.seek(10)` could return 2 while `tell()` said 10; the data written was always
+    correct. The forward seek still **writes** zeros up to the new position, like
+    `gzip` (`seek(2 ** 40)` makes a file of that size): never give it an offset you
+    do not control. A seek backwards, or from the end, still raises
+    `io.UnsupportedOperation`.
+12. **`allow_legacy=False` will become the default** (finding F-3, the only
    medium-severity attack found — **still planned**). While the default is
    `True`, a file written by a previous release (suite 0, unauthenticated
    header) can be used for a downgrade attack. Before the flip, rewrite your

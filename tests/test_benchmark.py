@@ -91,12 +91,14 @@ def test_benchmark_general_header(random_path):
         ff.write("\n")
         ff.write("| Class                | Data                 |  Chunk size |  Orig size  | Crypt size |  Comp ratio | WTime  | Rtime  |\n")
         ff.write("|:---------------------|:---------------------|------------:|------------:|-----------:|------------:|-------:|-------:|\n")
+        ff.write("%s" % os.path.isfile('docpython.pdf.zip'))
+        ff.write("%s" % os.path.isfile('docpython.html.zip'))
     if os.path.isfile('docpython.pdf.zip') is False:
-        urllib.request.urlretrieve("https://docs.python.org/3/archives/python-3.13-docs-pdf-a4.zip", "docpython.pdf.zip")
+        urllib.request.urlretrieve("https://docs.python.org/3.13/archives/python-3.13-docs-pdf-a4.zip", "docpython.pdf.zip")
         with zipfile.ZipFile('docpython.pdf.zip', 'r') as zip_ref:
             zip_ref.extractall('.')
     if os.path.isfile('docpython.html.zip') is False:
-        urllib.request.urlretrieve("https://docs.python.org/3/archives/python-3.13-docs-html.zip", "docpython.html.zip")
+        urllib.request.urlretrieve("https://docs.python.org/3.13/archives/python-3.13-docs-html.zip", "docpython.html.zip")
         with zipfile.ZipFile('docpython.html.zip', 'r') as zip_ref:
             zip_ref.extractall('.')
 
