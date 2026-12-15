@@ -1,20 +1,25 @@
 """Finding F-13: the ``cofferfile.cryptor`` entry point group is open to any installed
 distribution, so what an entry point loads must be checked to be a ``Cryptor`` class."""
-import importlib.metadata
-
 import pytest
 
 from cofferfile import Cryptor, EncryptFile
 
 
+def _metadata():
+    """The module the engine reads the entry points with: ``importlib.metadata``, or the
+    ``importlib_metadata`` backport before Python 3.10 (patching the standard library
+    there would change nothing)."""
+    return EncryptFile._imp_metadata
+
+
 def _entry_point(value, name="evil"):
-    return importlib.metadata.EntryPoint(name=name, value=value, group="cofferfile.cryptor")
+    return _metadata().EntryPoint(name=name, value=value, group="cofferfile.cryptor")
 
 
 @pytest.fixture
 def fake_entry_points(monkeypatch):
     def install(*eps):
-        monkeypatch.setattr(importlib.metadata, "entry_points", lambda **kw: tuple(eps))
+        monkeypatch.setattr(_metadata(), "entry_points", lambda **kw: tuple(eps))
     return install
 
 
