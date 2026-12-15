@@ -133,7 +133,7 @@ def test_render(random_path):
         "AesFile": {"3.9": [S(2, 10.5, 110)], "3.12": [S(2, 20, 120)]},
         "NaclFile": {},
     }
-    md = cr.render(results, branch="master", runs=5)
+    md = cr.render(results, branch="master", runs=10)
     assert "# Runtime on CircleCI" in md
     assert "## pytest step" in md and "## Whole job" in md
     # The versions are sorted as numbers (3.10 after 3.9) and are the union

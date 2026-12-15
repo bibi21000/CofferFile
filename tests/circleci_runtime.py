@@ -19,7 +19,7 @@ Settings, from the environment (all optional) :
 ``CIRCLECI_TOKEN``        (none)       Personal API token (``Circle-Token``)
 ``CIRCLECI_ORG``          bibi21000    GitHub organisation / user
 ``CIRCLECI_BRANCH``       main         Branch to look at (empty : all)
-``CIRCLECI_RUNS``         5            Successful runs to keep per version
+``CIRCLECI_RUNS``         10           Successful runs to keep per version
 ``CIRCLECI_WORKFLOW``     ci           Name of the workflow
 ``CIRCLECI_JOB``          test         Name of the (matrix) job
 ``CIRCLECI_STEP``         ^pytest      Regex of the name of the step
@@ -50,7 +50,7 @@ def settings():
         org=os.environ.get("CIRCLECI_ORG", "bibi21000"),
         # CIRCLECI_BRANCH="" : all the branches
         branch=os.environ.get("CIRCLECI_BRANCH", "main") or None,
-        runs=int(os.environ.get("CIRCLECI_RUNS", "5")),
+        runs=int(os.environ.get("CIRCLECI_RUNS", "10")),
         workflow=os.environ.get("CIRCLECI_WORKFLOW", "ci"),
         job=os.environ.get("CIRCLECI_JOB", "test"),
         step=os.environ.get("CIRCLECI_STEP", r"^pytest"),
@@ -88,7 +88,7 @@ class CircleCI:
                 raise
 
 
-def pipelines(client, org, project, branch, max_pages=5):
+def pipelines(client, org, project, branch, max_pages=15):
     """Pipelines of a branch, newest first."""
     token = None
     for _ in range(max_pages):
@@ -115,7 +115,7 @@ def step_seconds(detail, step_re):
     return total / 1000.0 if found else None
 
 
-def collect_project(client, org, project, branch="main", runs=5,
+def collect_project(client, org, project, branch="main", runs=10,
         workflow="ci", job="test", step=r"^pytest", stats=None):
     """Durations of the successful runs of the ``job`` matrix of a project.
 
@@ -217,7 +217,7 @@ def _table(results, versions, field):
     return lines
 
 
-def render(results, branch="main", runs=5, workflow="ci", job="test"):
+def render(results, branch="main", runs=10, workflow="ci", job="test"):
     """Markdown of ``{project: {version: [Sample]}}``."""
     versions = sorted({v for data in results.values() for v in data}, key=version_key)
     lines = [
