@@ -35,6 +35,8 @@ from cofferfile.formats import (
 from cofferfile.kdf import KdfProfiles
 from cofferfile.zstd import ZstdTarFile, clean_level_or_option
 
+from .conftest import KeepBytesIO
+
 
 class DummyCryptor(Cryptor):
     """Identity cryptor registered in-memory for testing core framing without external backends."""
@@ -52,7 +54,7 @@ def patch_dummy_cryptor(monkeypatch):
 
 def test_v4_c1_inter_stream_legacy_chunk_boundary():
     """Verify legacy v0 chunks between sealed v1 streams are blocked when allow_legacy=False."""
-    buf = io.BytesIO()
+    buf = KeepBytesIO()
     with EncryptFile(fileobj=buf, mode="wb", cryptor="dummy", format_version=1) as f:
         f.write(b"stream-1")
     with EncryptFile(fileobj=buf, mode="ab", cryptor="dummy", format_version=0, verify_append=False) as f:
@@ -92,7 +94,7 @@ def test_read_format_info_non_seekable_stream_branches():
         def read(self, n=-1):
             return self._buf.read(n)
 
-    buf = io.BytesIO()
+    buf = KeepBytesIO()
     with EncryptFile(fileobj=buf, mode="wb", cryptor="dummy") as f:
         f.write(b"hello world")
     valid = buf.getvalue()
@@ -118,7 +120,7 @@ def test_read_format_info_non_seekable_stream_branches():
 def test_reader_readinto_peek_read1_and_negative_seek():
     """Cover readinto(), peek(), read1(), and negative SEEK_SET clamping in DecryptReader/EncryptFile."""
     payload = b"0123456789abcdefghijklmnopqrstuvwxyz" * 50
-    buf = io.BytesIO()
+    buf = KeepBytesIO()
     with EncryptFile(fileobj=buf, mode="wb", cryptor="dummy", chunk_size=128) as f:
         f.write(payload)
 
@@ -139,9 +141,13 @@ def test_reader_readinto_peek_read1_and_negative_seek():
         assert n == len(payload)
         assert bytes(target) == payload
 
-        # Invalid whence raises ValueError
-        with pytest.raises(ValueError, match="Invalid value for whence"):
+        # Invalid whence raises ValueError. Through EncryptFile it is the
+        # message of io.BufferedReader (stdlib) that is raised...
+        with pytest.raises(ValueError, match="whence"):
             f.seek(0, 99)
+        # ... the message of DecryptReader itself is seen on the raw reader.
+        with pytest.raises(ValueError, match="Invalid value for whence"):
+            f._buffer.raw.seek(0, 99)
 
 
 def test_kdf_profiles_and_authentication_error_edge_cases():
