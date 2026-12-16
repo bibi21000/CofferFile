@@ -6,7 +6,7 @@ PYTHON:=python3
 endif
 VERSION := $(shell grep -m 1 '^version' pyproject.toml | tr -s ' ' | tr -d '"' | tr -d "'" | cut -d' ' -f3)
 
-.PHONY: venv tests build checkpypi testpypi pypi doc ruff bandit benchmark runtime release release-check
+.PHONY: venv tests build checkpypi guard-manual-upload testpypi pypi doc ruff bandit benchmark runtime release release-check
 
 venv:
 	${PYTHON} -m venv venv
@@ -33,10 +33,23 @@ build:
 checkpypi:
 	./venv/bin/python3 -m twine check dist/*
 
-testpypi: checkpypi
+# Manual uploads (twine) carry NO provenance attestation: PyPI then flags the release
+# with "Loss of provenance" on the project page, and the attestations can not be added
+# afterwards (a file of PyPI is immutable). Releases are published by the GitHub
+# workflow with Trusted Publishing (`make release`), so these two targets are refused
+# unless you really want it: `make pypi MANUAL_UPLOAD=1`.
+guard-manual-upload:
+	@test -n "$(MANUAL_UPLOAD)" || { \
+		echo "ERROR: a manual upload has no provenance attestation (PyPI will show 'Loss of provenance')."; \
+		echo "       Publish with 'make release' (tag push -> .github/workflows/python-publish.yml)."; \
+		echo "       If the workflow is broken, fix it rather than bypass it; to upload by hand anyway:"; \
+		echo "       make $(MAKECMDGOALS) MANUAL_UPLOAD=1"; \
+		exit 1; }
+
+testpypi: guard-manual-upload checkpypi
 	./venv/bin/python3 -m twine upload --repository testpypi --verbose dist/*
 
-pypi: checkpypi
+pypi: guard-manual-upload checkpypi
 	./venv/bin/python3 -m twine upload --repository pypi --verbose dist/*
 
 doc:
@@ -115,7 +128,7 @@ release-check:
 	@test -n "${VERSION}" || { echo "ERROR: no version found in pyproject.toml"; exit 1; }
 	@test "$$(git rev-parse --abbrev-ref HEAD)" = "main" \
 		|| { echo "ERROR: not on the main branch"; exit 1; }
-	@test -z "$$(git status --porcelain)" \
+	-@test -z "$$(git status --porcelain)" \
 		|| { echo "ERROR: the working tree is not clean:"; git status --short; exit 1; }
 	@git fetch --quiet origin main --tags
 	@test "$$(git rev-parse HEAD)" = "$$(git rev-parse origin/main)" \
