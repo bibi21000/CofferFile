@@ -13,9 +13,106 @@ reports by the engine's finding IDs (`F-n` for report v1.0, `v2-C-n` for report 
 
 | Report | Date | Auditor | Agent / version |
 |---|---|---|---|
-| **v3.0** (below, first) | 2026-12-12 | OpenAI | GPT-6 (ChatGPT) |
+| **v4.0** (below, first) | 2026-12-15 | Google | Gemini 4 Hydrogen |
+| v3.0 | 2026-12-12 | OpenAI | GPT-6 (ChatGPT) |
 | v2.0 | 2026-12-12 | Claude (Anthropic) | Claude Sonnet 5.5 |
 | v1.0 | 2026-12-12 | Vibe Code (Mistral AI) | zai-glm-5-3-flash-vibe-free |
+
+---
+
+## Report v4.0 — 2026-12-15
+
+| Field | Value |
+|---|---|
+| **Report version** | 4.0 — independent deep source & state-machine audit; prior reports preserved below |
+| **Date** | 2026-12-15 |
+| **Auditor** | Google — Gemini |
+| **Agent / model version** | Gemini 4 Hydrogen |
+| **Repository** | https://github.com/bibi21000/CofferFile |
+| **Package version** | `cofferfile` 2.0.0 (post-hardening release baseline) |
+| **Scope** | Full source audit of `cofferfile/` (`__init__.py`, `formats.py`, `kdf.py`, `errors.py`, `zstd.py`, `decorator.py`), `pyproject.toml`, `CHANGELOG.md`, and test suite coverage gap analysis |
+| **Method** | Deep static source inspection, protocol/state-machine analysis, edge-case & concurrency review, and verification of remediation status for v1.0/v2.0/v3.0 findings |
+| **Previous reports** | v3.0 (2026-12-12, GPT-6), v2.0 (2026-12-12, Claude Sonnet 5.5), v1.0 (2026-12-12, Vibe Code) — kept unmodified below |
+
+### 1. Executive summary
+
+**Verdict: Strong cryptographic framing and defense-in-depth; 0 critical, 0 high, 2 medium, 4 low, and 3 informational findings identified in the `2.0.0` codebase.**
+
+Reviewing the `2.0.0` source directly against earlier audits (`v1.0` through `v3.0`) shows that the major architectural gaps flagged previously have been **substantially remediated in the engine**:
+* **Header authentication & anti-downgrade (`AAD_SUITE` & `_refuse_header_copy`):** AEAD ciphers bind the 32-byte chunk header via `header_aad()`, while non-AEAD suites (Fernet/NaCl) now mitigate suite-0 `(0, 0)` downgrade attacks via `_refuse_header_copy()` (resolving **v2-C-1** in the engine).
+* **KDF cost floors (`kdf_floors()`):** Explicit overrides below the weakest frozen profile (`N < 2**14` for scrypt) are rejected unless `allow_weak=True` (resolving **v2-C-3** in the engine).
+* **File safety & atomicity:** Default `0o600` creation permissions, `O_NOFOLLOW`, `verify_tail()` pre-append checks, fixed-length `.coffer-XXXXXXXX.tmp` atomic staging (resolving **v2-C-5**), `AbortOnErrorMixin`, and `SafeExtractionMixin` with CVE-2025-4517 patch-level warnings are all implemented.
+
+However, deep inspection of `cofferfile` 2.0.0 reveals **new subtle robustness and security edge cases** in stream state transitions, atomic file replacement, and reader buffering:
+
+| Severity | Count | Findings |
+|---|---|---|
+| Critical / High | 0 | — |
+| Medium | 2 | **v4-C-1** (Multi-stream downgrade / splicing in `allow_legacy=True`), **v4-C-2** (`atomic=True` TOCTOU symlink & hardlink/permission race on replacement) |
+| Low | 4 | **v4-C-3** (`ZstdTarFile` ignores caller `fileobj` / lacks `permissions`/`nofollow`), **v4-C-4** (Unbounded pre-authentication buffering up to `max_chunk_size` in `DecryptReader`), **v4-C-5** (`read_format_info()` hardcodes `MAX_CHUNK_SIZE` and omits reserved-word validation), **v4-C-6** (`EncryptFile.tell()` flushes buffer prematurely and relies on `BufferedIOBase.tell()` after `seek()`) |
+| Info | 3 | **v4-C-7** (Reserved header words `3..7` unvalidated on read), **v4-C-8** (`reify` descriptor thread-safety on first class-level access), **v4-C-9** (Carried-forward wrapper/release checks: `max_chunk_size` propagation & PyPI parity) |
+
+---
+
+### 2. Detailed Findings (v4.0)
+
+#### v4-C-1 — Medium — Multi-stream legacy chunk injection when `allow_legacy=True`
+* **Where:** `cofferfile/formats.py` (`V1ChunkFormat.unseal`, `LegacyChunkFormat.unseal`) and `cofferfile/__init__.py` (`Cryptor.decrypt`).
+* **What:** `LegacyChunkFormat.unseal()` checks `if state.open: raise IntegrityError(...)`, which prevents injecting a legacy (v0) chunk *inside* an open v1 stream. However, once a v1 stream emits its `FLAG_FINAL` chunk, `V1ChunkFormat.unseal()` calls `state.reset()`, setting `state.open = False`. When `allow_legacy=True` (the **default** in `Cryptor` and `EncryptFile`), an attacker who holds any valid v0 chunk encrypted under the same key (or crafts a v0 chunk in a non-AEAD suite) can prepend or append arbitrary legacy chunks **before** a v1 stream starts or **between** two sealed v1 streams. Because v0 has no sequence numbers or end-of-stream marker, the reader seamlessly outputs the injected plaintext before or after the legitimate v1 stream without error.
+* **Recommendation:** Document clearly that `allow_legacy=True` permits inter-stream legacy injection at stream boundaries, and consider changing the default to `allow_legacy=False` in the next major release (or locking a `StreamState` into "v1-only" mode once any v1 chunk has been authenticated in that file).
+
+#### v4-C-2 — Medium — `atomic=True` symlink TOCTOU and silent `copymode()` fallback
+* **Where:** `cofferfile/__init__.py` (`EncryptFile._open_atomic`, `_finish_atomic`).
+* **What:**
+  1. In `_open_atomic()`, `if nofollow and os.path.islink(dest): raise OSError(...)` checks the destination path *before* writing the file, whereas `os.replace(tmp, dest)` runs at `close()` time. Although `os.replace()` atomically replaces a symlink entry itself (rather than following it), an attacker with write access to `directory` can swap `dest` between open and close, or exploit `shutil.copymode(dest, tmp)`: on platforms where `os.chmod(..., follow_symlinks=False)` is unavailable, `shutil.copymode` follows symlinks (if `nofollow=False`) or silently ignores `OSError` (`except OSError: pass`).
+  2. More subtly, if `dest` exists and is owned by another user or has restrictive ACLs/immutable flags, `_open_atomic` succeeds in creating `.coffer-XXXXXXXX.tmp` and encrypting the entire payload, only to fail at `close()` during `os.replace()`, or silently downgrade permissions if `copymode()` fails with `OSError` (leaving `0o600` instead of expected group-readable mode, or vice versa).
+* **Recommendation:** Use `os.stat(dest, follow_symlinks=not nofollow)` once before opening the temp file to capture `st_mode` atomically (`stat.S_IMODE(st.st_mode)`), apply `os.fchmod(fd, mode)` directly on the open file descriptor instead of path-based `shutil.copymode(dest, tmp)`, and re-verify `os.path.islink(dest)` immediately before `os.replace()` when `nofollow=True`.
+
+#### v4-C-3 — Low — `ZstdTarFile` ignores `fileobj` parameter and lacks `EncryptFile` hardening options
+* **Where:** `cofferfile/zstd.py` (`ZstdTarFile.__init__`).
+* **What:** `ZstdTarFile.__init__(self, name, mode='r', fileobj=None, ...)` accepts `fileobj=None` in its signature (matching `tarfile.TarFile`), but never passes `fileobj` to `pyzstd.ZstdFile(name, mode, ...)`. Passing `ZstdTarFile(None, mode='rb', fileobj=buf)` raises a `TypeError` inside `ZstdFile` because `name` is `None` while `fileobj` is ignored. Additionally, `ZstdTarFile` does not accept or forward `permissions`, `nofollow`, or `atomic` when opening a path directly.
+* **Recommendation:** Pass `fileobj or name` (or `filename=name, fileobj=fileobj` as supported by `pyzstd.ZstdFile`) so in-memory/streamed tar-zstd archives work consistently with `EncryptFile`.
+
+#### v4-C-4 — Low — Unauthenticated memory buffering up to `max_chunk_size` in `Cryptor.decrypt`
+* **Where:** `cofferfile/__init__.py` (`Cryptor.decrypt`, `DecryptReader.read`).
+* **What:** While `Cryptor.decrypt` rejects headers declaring `size_data > self.max_chunk_size` immediately, a malicious stream declaring `size_data = MAX_CHUNK_SIZE` (64 MiB) causes `self.unused_data` (a `bytearray`) to accumulate up to 64 MiB of unauthenticated ciphertext in RAM before `_decrypt_suite()` ever runs, plus temporary `bytes(self.unused_data)` and `memoryview` copies (up to ~2–4× peak RAM per open reader). Combined with **v2-C-2** (wrappers not exposing `max_chunk_size`), callers using wrappers cannot lower this 64 MiB ceiling for untrusted inputs.
+* **Recommendation:** Expose `max_chunk_size` across all public wrapper entry points (`open()`, constructors, `tar`, `zstd`) and consider a conservative default or documented guidance for untrusted network/user uploads.
+
+#### v4-C-5 — Low — `read_format_info()` hardcodes `MAX_CHUNK_SIZE` and skips header reserved-word checks
+* **Where:** `cofferfile/__init__.py` (`read_format_info`).
+* **What:** Unlike `Cryptor(max_chunk_size=...)`, `read_format_info(file)` hardcodes `if size > MAX_CHUNK_SIZE:` with no `max_chunk_size` parameter. On non-seekable streams (`elif len(fp.read(size)) < size:`), a crafted header with `size = 64 MiB` forces `read_format_info()` to allocate and read 64 MiB into memory just to inspect metadata.
+* **Recommendation:** Add an optional `max_chunk_size=MAX_CHUNK_SIZE` parameter to `read_format_info()` and drain non-seekable streams in fixed-size blocks (e.g. 64 KiB) rather than a single `fp.read(size)` allocation.
+
+#### v4-C-6 — Low — `EncryptFile.tell()` flushes buffered plaintext early, fragmenting chunks
+* **Where:** `cofferfile/__init__.py` (`EncryptFile.tell`, `EncryptFile._init_write`).
+* **What:** Calling `f.tell()` in write mode calls `self._buffer.flush()`, which forces `_WriteBufferStream.write()` to encrypt and emit a partial chunk immediately—even if only 1 byte was buffered. Frequent `tell()` calls during small writes defeat `write_buffer_size` batching, inflate ciphertext overhead (32-byte header + AEAD tag per byte), and accelerate nonce/counter consumption. Furthermore, `_init_write()` initializes unused attributes `self.writebuf = []` and `self.bufsize = 0` (dead state from an older buffering design).
+* **Recommendation:** Compute the logical write position in `tell()` as `self.offset + len(buffered_bytes)` (or track pending bytes) without forcing a cryptographic chunk flush, and remove the dead `writebuf`/`bufsize` attributes.
+
+#### v4-C-7 — Info — Reserved header words (`words[3..7]`) are not validated on read
+* **Where:** `cofferfile/__init__.py` (`Cryptor.decode_meta`, `Cryptor.verify_tail`, `read_format_info`).
+* **What:** `encode_meta()` writes words `3..7` as `0`, and `header_aad()` binds them as `0` for AEAD suites (`AES`, `Tink`). However, `decode_meta()` unpacks only `words[0], words[1], words[2]` and ignores `words[3..7]`. For non-AEAD suites (`Fernet`, `NaCl`) or legacy v0 chunks, an attacker can flip bits in bytes `12..31` of every chunk header without detection (malleable metadata/covert channel).
+* **Recommendation:** In a future format/suite revision (or when `allow_legacy=False`), reject non-zero reserved header words unless explicitly defined by the format version.
+
+#### v4-C-8 — Info — `@reify` class descriptor mutates class attributes without synchronization
+* **Where:** `cofferfile/decorator.py` (`reify.__get__`).
+* **What:** `reify` replaces the descriptor on `cls` via `setattr(cls, self.__name__, val)`. While `importlib.import_module` is protected by Python's import lock, concurrent first-time access on a custom `@reify` method from multiple threads will execute `self.wrapped(cls)` multiple times.
+* **Recommendation:** Document that `@reify` assumes idempotent initialization on class attributes.
+
+#### v4-C-9 — Info — Cross-repository parity & wrapper propagation
+* **Where:** Wrapper packages (`AesFile`, `FernetFile`, `NaclFile`, `TinkFile`) and release pipeline.
+* **What:** Carried forward from v2.0/v3.0: ensure `2.0.0` releases of all four wrapper packages pin `cofferfile>=2.0.0` in `pyproject.toml`, propagate `max_chunk_size`, `atomic`, `verify_append`, `permissions`, and `nofollow` uniformly, and verify wheel/sdist contents against Git tags prior to PyPI upload.
+
+---
+
+### 3. New Coverage & Robustness Tests Proposed
+
+To improve branch and edge-case coverage in `cofferfile` (targeting `cofferfile/__init__.py`, `cofferfile/formats.py`, `cofferfile/kdf.py`, `cofferfile/zstd.py`, and `cofferfile/errors.py`), the following regression tests should be added to `tests/test_audit_v4_coverage.py`:
+
+1. **Multi-stream legacy injection boundary (`v4-C-1`):** Verify that a legacy v0 chunk spliced *between* two sealed v1 streams is accepted when `allow_legacy=True` (characterizing current behavior) and rejected with `LegacyFormatError` when `allow_legacy=False`.
+2. **Non-seekable `read_format_info()` truncation & oversized chunk (`v4-C-5`):** Exercise the `else` (non-seekable stream) branch in `read_format_info()` on truncated headers, truncated payloads (`TruncatedError`), and oversized chunk headers (`ValueError`).
+3. **`DecryptReader` `readinto()`, `peek()`, `read1()`, and negative `SEEK_SET` clamping:** Cover `DecryptReader.readinto()` with `bytearray`/`memoryview`, `EncryptFile.peek()`, `EncryptFile.read1(-1)`, and `seek(-10, io.SEEK_SET)` clamping to `0`.
+4. **`ZstdTarFile` option cleaning & error cleanup (`v4-C-3`):** Test `clean_level_or_option()` with `DParameter` in write mode / `CParameter` in read mode (returning `None` when filtered empty) and `TypeError` on invalid keys, plus `ZstdTarFile` constructor failure cleanup when `tarfile.TarFile.__init__` fails on corrupt zstd data.
+5. **`KdfProfiles` & `authentication_error` edge branches:** Test `KdfProfiles` with an undefined `default` (`ValueError`), non-hashable `profile` key (`UnsupportedVersionError`), `Cryptor._password_bytes` with `bytearray`/`memoryview`/invalid types, and `authentication_error()` fallback when an exception subclass has an incompatible C layout or custom `__init__` requiring extra arguments.
 
 ---
 
