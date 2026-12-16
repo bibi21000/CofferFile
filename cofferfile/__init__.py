@@ -133,9 +133,13 @@ def _make_safe_extraction_mixin(safe_filter):
 
             def extractall(self, *args, **kwargs):
                 _warn_unpatched_tarfile()
+                # ``parent`` rather than ``super().extractall()`` on the line which
+                # silences bandit: bandit checks every call of a line, so with
+                # ``super()`` inline it warns that the suppression is useless for it.
+                parent = super()
                 # The filter (``extraction_filter`` above) is applied by tarfile
                 # to every member: this is the safe path.
-                return super().extractall(*args, **kwargs)  # nosec B202
+                return parent.extractall(*args, **kwargs)  # nosec B202
         return SafeExtractionMixin
 
     def refuse(unsafe):
@@ -158,7 +162,8 @@ def _make_safe_extraction_mixin(safe_filter):
             self._extracting_unsafe = True  # extractall() calls extract()
             try:
                 # Only reached with unsafe=True: the caller vouches for the archive
-                return super().extractall(path, members, numeric_owner=numeric_owner)  # nosec B202
+                parent = super()  # not inline, see above
+                return parent.extractall(path, members, numeric_owner=numeric_owner)  # nosec B202
             finally:
                 self._extracting_unsafe = False
     return SafeExtractionMixin
