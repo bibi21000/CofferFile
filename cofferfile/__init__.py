@@ -1152,14 +1152,21 @@ class EncryptFile(BaseStream):
     def _init_write(self, filename):
         self.name = filename
         self.size = 0
-        self.writebuf = []
-        self.bufsize = 0
-        self.offset = 0  # Current file offset for seek(), tell(), etc
+        self.offset = 0  # Bytes already encrypted and written (flushed): seek()
+        self._written = 0  # Bytes accepted by write(), flushed or still buffered: tell()
 
     def tell(self):
-        """Return the current file position."""
+        """Return the current file position.
+
+        In write mode it is the number of bytes written so far. It does **not**
+        flush the write buffer: a flush emits a (possibly tiny) chunk, so a caller
+        which asks for the position after every small write (``tarfile`` and
+        friends do) would turn each write into a chunk of its own, with its
+        32 bytes header and its authentication tag.
+        """
         self._check_not_closed()
-        self._buffer.flush()
+        if self.mode == WRITE:
+            return self._written
         return super().tell()
 
     def write(self, data):
@@ -1171,7 +1178,9 @@ class EncryptFile(BaseStream):
         is called.
         """
         self._check_can_write()
-        return self._buffer.write(data)
+        written = self._buffer.write(data)
+        self._written += written
+        return written
 
     def _write_raw(self, data):
         # Called by our self._buffer underlying WriteBufferStream.
@@ -1532,7 +1541,29 @@ class FormatInfo(NamedTuple):
         return self.format_versions == (CURRENT_FORMAT_VERSION,)
 
 
-def read_format_info(file):
+def _read_exactly(fp, size, block=65536, keep=True):
+    """Read ``size`` bytes of ``fp``, or fewer if it ends first.
+
+    ``fp.read(n)`` of a raw (unbuffered) stream, a socket or a pipe may return
+    fewer than ``n`` bytes without being at the end: only an empty result is the
+    end. With ``keep=False`` the bytes are dropped as they come, by blocks, so
+    skipping a big chunk does not allocate it. Return the data (``b""`` if
+    ``keep=False``) and the number of bytes read.
+    """
+    parts, count = [], 0
+    while count < size:
+        data = fp.read(min(size - count, block) if not keep else size - count)
+        if data is None:
+            raise BlockingIOError("The stream has no data available (non-blocking)")
+        if not data:
+            break
+        count += len(data)
+        if keep:
+            parts.append(bytes(data))
+    return b"".join(parts), count
+
+
+def read_format_info(file, max_chunk_size=MAX_CHUNK_SIZE):
     """Tell which format versions a file uses, **without the key**.
 
     Only the chunk headers are read (and skipped over the payloads), so it is
@@ -1540,8 +1571,12 @@ def read_format_info(file):
     authenticated. Use it to find the files to rewrite after an upgrade.
 
     :param file: a filename or a binary file object opened for reading.
+    :param max_chunk_size: biggest encrypted chunk accepted, like the argument of
+        :class:`Cryptor`. A chunk header which declares more raises ``ValueError``.
     :raises TruncatedError: the file ends inside a chunk.
     """
+    if isinstance(max_chunk_size, bool) or not isinstance(max_chunk_size, int) or max_chunk_size <= 0:
+        raise ValueError(f"Invalid max_chunk_size: {max_chunk_size!r} (must be a positive integer)")
     opened = None
     if isinstance(file, (str, bytes, os.PathLike)):
         fp = opened = builtins.open(file, 'rb') # noqa SIM115
@@ -1555,19 +1590,19 @@ def read_format_info(file):
             fp.seek(start)
         chunks, formats, suites = 0, set(), set()
         while True:
-            head = fp.read(META_SIZE)
-            if not head:
+            head, count = _read_exactly(fp, META_SIZE)
+            if not count:
                 break
-            if len(head) < META_SIZE:
+            if count < META_SIZE:
                 raise TruncatedError("File ends inside a chunk header")
             size, format_version, suite = META_STRUCT.unpack(head)[:3]
-            if size > MAX_CHUNK_SIZE:
+            if size > max_chunk_size:
                 raise ValueError(f"Encrypted chunk too large ({size} bytes): not a coffer file?")
             if seekable:
                 if fp.tell() + size > end:
                     raise TruncatedError("File ends inside a chunk")
                 fp.seek(size, io.SEEK_CUR)
-            elif len(fp.read(size)) < size:
+            elif _read_exactly(fp, size, keep=False)[1] < size:
                 raise TruncatedError("File ends inside a chunk")
             chunks += 1
             formats.add(format_version)

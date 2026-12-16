@@ -16,7 +16,10 @@ class ZstdTarFile(SafeExtractionMixin, tarfile.TarFile):
 
     def __init__(self, name, mode='r', fileobj=None, level_or_option=None, zstd_dict=None, **kwargs):
 
-        self.zstd_file = ZstdFile(name, mode,
+        # Like tarfile.TarFile: a file object, when given, is what is read or written
+        # (it is not closed by close(), it belongs to the caller), ``name`` is
+        # only used when there is none.
+        self.zstd_file = ZstdFile(fileobj if fileobj is not None else name, mode,
                                   level_or_option=clean_level_or_option(level_or_option, mode),
                                   zstd_dict=zstd_dict)
         try:
