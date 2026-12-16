@@ -252,7 +252,9 @@ The errors of the crypto backends (`InvalidToken`, `CryptoError`, `TinkError`,
 **New in 2.0** (checked against the published 1.0.x):
 
 * New options of every `open()` and constructor: `atomic=True` (write to a
-  temporary file, renamed when closed), `verify_append` (default `True`: check
+  temporary file, renamed when closed: it replaces the file, so hard links, the
+  owner and a symbolic link are not kept, see
+  [SECURITY.md](SECURITY.md#atomic-writes-atomictrue)), `verify_append` (default `True`: check
   the key and the end of the file before appending), `permissions` (mode of the
   created file, for example `0o600`) and `nofollow=True` (refuse a symbolic link).
 * An exception leaving a `with` block of a writer aborts the file (no

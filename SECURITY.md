@@ -61,8 +61,47 @@ Things to do on your side:
   3.9.23, 3.10.18, 3.11.13, 3.12.11 and 3.13.4. Run a patched Python when you
   extract an archive you do not fully trust. Where the interpreter has no extraction
   filter at all, `UnsafeExtractionError` is raised.
-* **Permissions.** New files are created with mode 0600; `atomic=True` writes a
-  temporary file in the destination directory and renames it when the file is closed.
+* **Permissions.** New files are created with mode 0600 (`permissions=` for another
+  mode); a file which is replaced by `atomic=True` keeps its permission bits, but not
+  its owner (see [Atomic writes](#atomic-writes-atomictrue)).
+
+## Atomic writes (`atomic=True`)
+
+`atomic=True` (a filename and the `'w'` mode) writes to a temporary file
+`.coffer-XXXXXXXX.tmp` in the destination directory, `fsync`s it, and renames it over
+the destination when the file is closed without error. A crash, an exception leaving
+the `with` block or `abort()` leaves the previous version untouched, and a reader
+never sees a half-written file. The `'a'` and `'x'` modes and file objects are refused
+with `ValueError`.
+
+It **replaces the file**, it does not rewrite it in place. Compared with a plain
+write:
+
+* **Hard links are broken.** The destination becomes a new file: the other names of
+  the old one keep the old content.
+* **A symbolic link is replaced** by a regular file, and its target is left
+  untouched (a plain write goes through the link). To write the target, pass
+  `os.path.realpath(path)`. `nofollow=True` refuses a link when the file is opened; a
+  name which becomes a link after that is replaced, never followed: nothing is
+  written through it.
+* **The owner and the group become those of the process.** The permission bits of the
+  replaced file are kept (`0600` for a new file, or `permissions=`); ACLs and
+  extended attributes (SELinux labels, capabilities...) are **not** copied.
+* **It needs the right to create files in the directory**, not only to write the
+  destination. In a directory with the sticky bit (like `/tmp`), replacing a file
+  which belongs to someone else is refused. This error, like any error of the final
+  rename (the destination became a directory, for example), is raised by `close()`,
+  after all the data was written; the previous version is kept and the temporary
+  file removed.
+* **The temporary file is visible** to whoever can list the directory while the file
+  is written (mode `0600`, encrypted data). It is removed when the file is closed,
+  aborted or fails. A process which is killed (`SIGKILL`) or a power failure leaves
+  it behind: a `.coffer-*.tmp` file of the directory, with no writer running, can be
+  deleted.
+
+If one of these matters (backups with hard links, files owned by another user, a
+symbolic link you want to keep), do not use `atomic=True` for that file: write to a
+temporary file yourself and copy what you need, or write in place.
 
 The reports in [AUDITS.md](AUDITS.md) were produced with AI models: they record what
 was checked and what was found, they are **not** the certification of an independent

@@ -62,7 +62,8 @@ META_CHUNK = 4
 META_RESERV = 7
 META_SIZE = META_RESERV * META_CHUNK + META_CHUNK
 META_STRUCT = struct.Struct('<8I')
-assert META_STRUCT.size == META_SIZE
+# Import-time check of two constants of this module, not the check of an input
+assert META_STRUCT.size == META_SIZE  # nosec B101
 
 # These one are default for class instanciation
 BUFFER_SIZE = 1024 * 64
@@ -132,7 +133,9 @@ def _make_safe_extraction_mixin(safe_filter):
 
             def extractall(self, *args, **kwargs):
                 _warn_unpatched_tarfile()
-                return super().extractall(*args, **kwargs)
+                # The filter (``extraction_filter`` above) is applied by tarfile
+                # to every member: this is the safe path.
+                return super().extractall(*args, **kwargs)  # nosec B202
         return SafeExtractionMixin
 
     def refuse(unsafe):
@@ -987,8 +990,17 @@ class EncryptFile(BaseStream):
         file in the same directory, ``fsync`` it, and replaces the destination
         only when the file is closed successfully: a crash or an aborted write
         leaves the previous version untouched. The final file keeps the
-        permissions of the one it replaces (``0600`` for a new file). Always
-        close the file: a temporary file is left behind otherwise.
+        permissions of the one it replaces (``0600`` for a new file).
+
+        It *replaces the file* instead of rewriting it, which is not the same as
+        a plain write: other **hard links** to the old file keep the old data, a
+        **symbolic link** is replaced by a regular file (its target is not
+        written), the **owner and group** become those of the process, and ACLs
+        and extended attributes are not copied. It needs the right to create files
+        in the directory, and an error of the final rename is raised by
+        ``close()``, the previous version being kept. Always close the file (or use
+        ``with``): a ``.coffer-XXXXXXXX.tmp`` file is left behind when the process
+        is killed. See ``SECURITY.md``, *Atomic writes*.
 
         In ``'a'`` mode and ``verify_append=True`` (default), the existing
         file is checked **before** anything is written (see
