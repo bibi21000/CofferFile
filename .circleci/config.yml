@@ -22,14 +22,6 @@ executors:
     working_directory: ~/project
 
 commands:
-  system-deps:
-    description: Install the Ubuntu packages needed by pyperclip (xclip) and fido2[pcsc] (pcsclite).
-    steps:
-      - run:
-          name: Install Ubuntu dependencies
-          command: |
-            sudo apt-get update
-            sudo apt-get install --no-install-recommends -y xclip libpcsclite-dev
 
   install:
     description: Install cofferfile with the given extras, with a cache of the pip downloads.
@@ -37,9 +29,8 @@ commands:
       extras:
         description: Comma separated extras of pyproject.toml.
         type: string
-        default: "cli,fido,test"
+        default: "cli,test"
     steps:
-      - system-deps
       - run:
           name: Record the Python version (cache key)
           command: python --version > /tmp/python-version
@@ -120,14 +111,12 @@ jobs:
     executor: python
     steps:
       - checkout
-      - system-deps
       - run:
           name: Install the project and pip-audit
           command: |
             pip install --upgrade pip
             pip install .
             pip install .[cli]
-            pip install .[fido]
             pip list --exclude-editable --format freeze >requirements-audit.txt
             pip install codecov-cli
             pip install pip-audit
