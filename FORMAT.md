@@ -25,7 +25,13 @@ Three things are versioned, independently (see [UPGRADING.md](UPGRADING.md)):
 |---------|----------------------|----------------------|-------|
 | before 1.0.0 | 0 | 0 | format 0, suite 0 |
 | 1.0.x | 1 | 0 | formats 0 and 1, suite 0 |
-| **2.0.0** | 1 | **1** | everything above, and suite 1 |
+| **2.0.0 - 2.0.2** | 1 | **1** | everything above, and suite 1 |
+
+2.0.1 and 2.0.2 change nothing in the bytes: they read and write exactly what 2.0.0 does.
+The cipher suite a file gets depends on the **cipher package** too: `aesfile`, `fernetfile`
+and `naclfile` 2.0.0 write suite 1; the `tinkfile` published on PyPI (1.0.1) still writes
+suite 0, `tinkfile` 2.0.0 (suite 1) is only in its git repository at the time of writing.
+Check a file with `cofferfile.read_format_info(path)`.
 
 ## Chunk header (32 bytes, little endian)
 
@@ -36,21 +42,27 @@ Eight unsigned 32-bit words (`struct` format `<8I`):
 | 0    | `size`            | length of the payload in bytes (at most `MAX_CHUNK_SIZE`, 64 MiB) |
 | 1    | `format_version`  | how the plaintext is organised (see below). 0 = legacy.          |
 | 2    | `suite_version`   | which cipher implementation encrypted the payload (see below).   |
-| 3-7  | reserved          | written as 0, **ignored** when reading                           |
+| 3-7  | reserved          | written as 0, **refused** when not 0 (2.0.2 and later)           |
 
 Files written before the versions existed have 0 in words 1 to 7: they are
 valid *format 0 / suite 0* chunks, with no special case in the reader.
 
 ### Which parts of the header are authenticated
 
-* **Suite 1** (written by 2.0.0): words 1 and 2 are authenticated, by all four
+* **Suite 1** (written by 2.0.0 and later of `aesfile`, `fernetfile`, `naclfile`
+  and `tinkfile`): words 1 and 2 are authenticated, by all four
   ciphers (see [Suite 1](#suite-1-current-the-header-is-authenticated)). Modifying
-  one of them makes the authentication fail.
+  one of them makes the authentication fail. A cipher package which still writes
+  suite 0 (the published `tinkfile` 1.0.1) has none of this protection.
 * **Word 0 and words 3 to 7 are never authenticated.** The size is not known
   before the payload is encrypted, and a wrong size cuts the chunk at the wrong
-  place, which fails the authentication anyway. The reserved words are ignored by
-  the readers and **not** bound by any cipher: they must not carry information, and
-  a future version must not give them a meaning without a new cipher suite.
+  place, which fails the authentication anyway. The reserved words are **not** bound
+  by any cipher, **AEAD ciphers included** (`header_aad` is built from constants, it
+  never uses the words found in the file). Since 2.0.2 the readers **refuse** a chunk
+  where one of them is not 0 (`UnsupportedVersionError`), so they carry no data and
+  are not malleable. 2.0.0 and 2.0.1 readers still ignore them: a future version must
+  not give them a meaning without a new cipher suite, because those readers would
+  silently misread it.
 * **Suite 0** (written before 2.0.0): the header is **not** authenticated. For
   such chunks never trust it for anything but framing (sizes are bounded,
   versions are checked). Format 1 puts a copy of the format version inside the
@@ -76,8 +88,8 @@ No associated data, nothing about the header is authenticated.
 ### Suite 1 (current): the header is authenticated
 
 Let `header_aad(format_version, suite)` be the 32 bytes header of the chunk with
-the size set to 0 and the five reserved words set to 0, *whatever the reserved
-words of the file contain*. For a chunk of format 1 and suite 1:
+the size set to 0 and the five reserved words set to 0 (the readers refuse a file
+where they are not 0). For a chunk of format 1 and suite 1:
 
 ```
 header_aad = 00000000 01000000 01000000 00000000 00000000 00000000 00000000 00000000
@@ -154,7 +166,8 @@ Cost: 26 bytes per chunk, plus one end-of-stream chunk per stream.
 
 ## What an attacker without the key can and can not do
 
-With **suite 1** files (written by 2.0.0), changing the format word, the suite
+With **suite 1** files (written by 2.0.0 or later; see the table above for the
+cipher packages), changing the format word, the suite
 word, or both, fails the authentication with every cipher. With **suite 0** files
 (written before 2.0.0) the header is not authenticated: a reader which accepts
 legacy chunks can be fed a file whose format word was set to 0, and the data then
@@ -171,7 +184,10 @@ Documented limits, which hold for every suite:
   directory can be swapped without detection. Streams are self-contained: if the
   identity of a file matters, bind it yourself (store the name or the record id
   in the data, or use a different key per file).
-* The reserved words (3 to 7) are not authenticated and not checked.
+* The reserved words (3 to 7) are not authenticated, with any cipher and any suite,
+  but since 2.0.2 the readers refuse a chunk where one is not 0: a change is detected
+  (`UnsupportedVersionError`, not `AuthenticationError`). 2.0.0 and 2.0.1 readers
+  ignore them, so a release which gave them a meaning would still be misread by those.
 * An empty **file** (0 byte) is always an error: it can not be told from a
   file truncated to nothing. Writing no data produces one end-of-stream chunk.
 

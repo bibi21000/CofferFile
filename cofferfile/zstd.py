@@ -38,6 +38,13 @@ class ZstdTarFile(SafeExtractionMixin, tarfile.TarFile):
 def clean_level_or_option(level_or_option, mode='r'):
     if level_or_option is None:
         return
+    if isinstance(level_or_option, int) and not isinstance(level_or_option, bool):
+        # A compression level, which pyzstd accepts when compressing (finding v6-C-9).
+        # It means nothing when reading: dropped like the compression options are.
+        return None if 'r' in mode else level_or_option
+    if not isinstance(level_or_option, dict):
+        raise TypeError("level_or_option must be None, an int level or a dict of "
+                        f"pyzstd.CParameter / DParameter, not {level_or_option!r}")
     ret = {}
     if 'r' in mode:
         wanted = DParameter

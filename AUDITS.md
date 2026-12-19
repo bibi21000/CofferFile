@@ -9,14 +9,199 @@ compared over time.
 Each project of the family carries its own reports:
 [AesFile](https://github.com/bibi21000/AesFile/blob/main/AUDITS.md) · [FernetFile](https://github.com/bibi21000/FernetFile/blob/main/AUDITS.md) · [NaclFile](https://github.com/bibi21000/NaclFile/blob/main/AUDITS.md) · [TinkFile](https://github.com/bibi21000/TinkFile/blob/main/AUDITS.md).
 Findings of the shared engine that also apply to a wrapper are referenced across
-reports by the engine's finding IDs (`F-n` for report v1.0, `v2-C-n` for report v2.0).
+reports by the engine's finding IDs (`F-n` for report v1.0, `v2-C-n` for report v2.0, `v4-C-n` for report v4.0, `v6-C-n` for report v6.0).
 
 | Report | Date | Auditor | Agent / version |
 |---|---|---|---|
-| **v4.0** (below, first) | 2026-12-15 | Google | Gemini 4 Hydrogen |
+| **v6.0** (below, first) | 2026-12-19 | Claude (Anthropic) | Claude Code — Claude Sonnet 5.5 (`claude-sonnet-5-5`) |
+| v5 | — | not archived here | cited by `CHANGELOG.md` and the tests as findings `v5-2`, `v5-4`; if archived, it belongs between v6.0 and v4.0 |
+| v4.0 | 2026-12-15 | Google | Gemini 4 Hydrogen |
 | v3.0 | 2026-12-12 | OpenAI | GPT-6 (ChatGPT) |
 | v2.0 | 2026-12-12 | Claude (Anthropic) | Claude Sonnet 5.5 |
 | v1.0 | 2026-12-12 | Vibe Code (Mistral AI) | zai-glm-5-3-flash-vibe-free |
+
+---
+
+## Report v6.0 — 2026-12-19
+
+| Field | Value |
+|---|---|
+| **Report version** | 6.0 — security & robustness audit of the 2.0.2 candidate, with executed proofs of concept, fuzzing and a Python 3.9–3.14 test matrix; prior reports preserved below |
+| **Date** | 2026-12-19 |
+| **Auditor** | Claude (Anthropic) — Claude Code agent |
+| **Agent / model version** | Claude Sonnet 5.5 (`claude-sonnet-5-5`, the model configured for the session; the serving model may differ) |
+| **Repository** | https://github.com/bibi21000/CofferFile |
+| **Package version** | `cofferfile` 2.0.2 (git `4cf57cf` + the uncommitted `pyproject.toml` bump to 2.0.2; `cofferfile/*.py` was byte-identical to `4cf57cf` when audited; it now differs by the v6-C-10 fix only) |
+| **Scope** | All of `cofferfile/` (`__init__.py` 1766 lines, `formats.py`, `kdf.py`, `errors.py`, `zstd.py`, `decorator.py`); the changes since the tag `v2.0.1`; `pyproject.toml`, `Makefile`, `.github/workflows/*`, `.circleci/config.yml` (read from git, they are not in the archive); the published artifacts on PyPI; the behaviour of the cipher packages `aesfile`/`fernetfile`/`naclfile` 2.0.0 (PyPI), `tinkfile` 1.0.1 (PyPI) and `tinkfile` 2.0.0 (GitHub) **through the engine only** |
+| **Method** | Line-by-line reading of the whole engine; executed proofs of concept for every finding; 12,000 mutated files fuzzed through the public reader (5 ciphers); a model-based differential test of the reader (≈16,000 random cases); build of the wheel and sdist and byte comparison with PyPI; full test suite on CPython 3.9.25, 3.10.20, 3.11.18, 3.12.3, 3.13.18 and 3.14.6; branch coverage; `ruff`; `bandit`; re-verification of every earlier open finding against this code |
+| **Previous reports** | v4.0 (2026-12-15, Gemini 4 Hydrogen), v3.0 (2026-12-12, GPT-6), v2.0 (2026-12-12, Claude Sonnet 5.5), v1.0 (2026-12-12, Vibe Code) — kept unmodified below |
+| **Numbering note** | `CHANGELOG.md` and two test modules cite findings `v5-2` and `v5-4` of an "audit v5" which is **not archived in this file**. This report is numbered 6.0 so that it cannot collide with it; if report v5 is archived later it belongs between this report and v4.0. Finding IDs of this report are `v6-C-n`. |
+| **Code changes** | The audit itself changed no line of `cofferfile/`: it added `tests/test_audit_v6_boundaries.py`, this report, and updated `CHANGELOG.md`, `README.md`, `SECURITY.md`, `UPGRADING.md`, `FORMAT.md`. **Afterwards, at the maintainer's request, every finding which has a code fix was fixed: v6-C-5, -6, -7, -8, -9, -10 and -13** — `_check_reserved()` (v6-C-10), `_write_all()` (v6-C-5), the atomic temporary file created with `os.open(..., mode)` (v6-C-6), an `S_ISREG` check (v6-C-7), `tell()` through the buffer (v6-C-8), integer zstd levels in `cofferfile/zstd.py` (v6-C-9) and a `bool` check in `cofferfile/kdf.py` (v6-C-13). The findings below describe the code as it was audited; those are marked **Fixed**. Still open: v6-C-1 to -4, -11, -12, -14, -15 (release, CI, packaging, design) |
+
+### 1. Executive summary
+
+**Verdict: the engine is in good shape. No critical or high finding; 1 medium (release/documentation), 10 low of which 6 fixed since (4 open: v6-C-2, -3, -4, -11), 4 informational of which 1 fixed (v6-C-13), 4 informational.**
+No way was found to make an authenticated cipher return forged or modified plaintext without an error, to crash the reader with an undocumented exception, to make it hang, or to make its memory depend on the size of the file. The 2.0.2 changes (reader streaming, `permissions` validation) are correct and well tested. What remains is at the edges: the release pipeline, a few I/O corner cases of the writer, and promises made by the documentation that the *published* packages do not keep.
+
+| Severity | Count | Findings |
+|---|---|---|
+| Critical / High | 0 | — |
+| Medium | 1 | **v6-C-1** (the published `tinkfile` 1.0.1 does not have the header authentication the documentation attributes to Tink; `tinkfile` 2.0.0 is not on PyPI) |
+| Low | 10 (6 fixed) | **v6-C-2** (the new `pip-audit` workflow installs an extra which does not exist and audits nothing), **v6-C-3** (`make release-check`: the clean-tree guard cannot fail), **v6-C-4** (publication workflow uses mutable action references with `id-token: write`), **v6-C-5** (short writes on the sink are ignored — **fixed after the audit**), **v6-C-6** (`atomic=True` ignores the umask — **fixed after the audit**), **v6-C-7** (`atomic=True` replaces FIFOs and other special files — **fixed after the audit**), **v6-C-8** (`tell()` fails on non-seekable input — **fixed after the audit**), **v6-C-9** (`ZstdTarFile` rejects an integer level — **fixed after the audit**), **v6-C-10** (reserved header words ignored for *all* ciphers — **fixed in 2.0.2 after the audit**), **v6-C-11** (packaging extras out of sync with the code) |
+| Info | 4 (1 fixed) | **v6-C-12** (caller's file object is closed), **v6-C-13** (KDF: boolean accepted as profile — **fixed after the audit**; no cost ceiling — open, by design), **v6-C-14** (reader errors are not sticky), **v6-C-15** (end-of-life Pythons still supported) |
+
+Positive results worth recording (all measured, details in §4):
+
+* **Integrity.** 12,000 mutated files (bit flips, truncation at any offset, chunk drop / duplication / swap, extreme values in every header word, trailing garbage, zero-length chunks) across `aes`, `fernet`, `nacl`, `tink` and the identity cipher: **0 silent corruption outside the documented legacy/identity cases, 0 undocumented exception types, 0 hangs, 0 `MemoryError`**.
+* **Reader.** ≈16,000 random sequences of `read/readinto/read1/readline/seek/tell` against an in-memory model, with raw block sizes from 1 byte to 64 KiB and chunk sizes from 1 byte to 64 KiB, in format 0 and 1: **0 divergence**. The v5-2 fix holds: reading a 48 MiB file made of 4 MiB chunks with 8 KiB reads peaks at 16 MiB of Python memory (it was proportional to the file).
+* **Compatibility.** The suite passes (1823 passed, 16 skipped, before this report's tests) on the six CPython versions the package declares. `cofferfile` 2.0.1 on PyPI is **byte-identical** to the tag `v2.0.1` (wheel and sdist).
+* **Static analysis.** `ruff` and `bandit -r cofferfile` report nothing. Branch coverage of the engine: **98 %** (1084 statements, 406 branches; 25 statements and 11 partial branches uncovered, all error paths).
+
+### 2. What changed since `v2.0.1` and how it was reviewed
+
+| Change | Verdict |
+|---|---|
+| `Cryptor.unsent_data` is a `bytearray`; `DecryptReader.read()` serves pending plaintext before reading ciphertext (v5-2) | Correct. Traced by hand through every state (`eof`, `needs_input`, partial header, final marker, pending surplus), then confirmed by the model test with a 1-byte raw block size. No infinite loop is reachable: when `needs_input` stays `False` after a surplus was drained, the next call performs one empty `decrypt(b"")` which sets `eof`, and the loop proceeds to read. |
+| `seek()` skips by blocks of `SEEK_BLOCK_SIZE` (1 MiB) | Correct; clamps at 0 and at the end like `gzip`. Tested around the first and last byte (`test_seek_to_the_first_and_to_the_last_byte_and_around_them`). |
+| `permissions` validated (v5-4) | Correct for `None`, `0`, `0o777`; refused: `-1`, `0o1000`, `0o4755`, `0o7777`, `2**32`, `True`, `"0600"`, `384.0`; checked before the file is created, in plain and atomic mode. |
+| `.github/workflows/pip-audit.yml` (new), CircleCI audit job removed | **Defective**, see v6-C-2. |
+
+### 3. Detailed findings (v6.0)
+
+#### v6-C-1 — Medium (release / documentation) — The published `tinkfile` has no header authentication; `tinkfile` 2.0.0 is not published
+* **Where:** PyPI `tinkfile`; `UPGRADING.md` (table "cipher suite … 1 for aes, fernet, nacl and tink"), `FORMAT.md` ("Suite 1: words 1 and 2 are authenticated by all four ciphers"), `SECURITY.md`. Carries forward **v2-C-6** and **v4-C-9**.
+* **What:** `pip index versions tinkfile` lists 1.0.1 as the newest release. Files written with it have **cipher suite 0** and `AAD_SUITE` is `None` (checked: `read_format_info()` of a file written by `tinkfile` 1.0.1 on engine 2.0.2 reports suite 0). Everything the engine does to bind the header (`header_aad`, the copy of the header in front of the data, `_refuse_header_copy`) is therefore inactive for a user who runs `pip install cofferfile tinkfile`. The three other wrappers are published at 2.0.0 and write suite 1. The test suite does not see the difference: it installs the wrappers from git (`tinkfile` 2.0.0).
+* **Proof of concept (executed):** with `tinkfile` 1.0.1 on `cofferfile` 2.0.2, write 250 bytes in 100-byte chunks, rewrite the *format* word of every chunk to 0 and delete the first data chunk. `tinkfile.open(..., tink_key=key).read()` returns 228 bytes of polluted data **without error** (default `allow_legacy=True`); with `allow_legacy=False` it raises. The same attack is refused with `aesfile`, `fernetfile`, `naclfile` and with `tinkfile` from git.
+* **Impact:** an attacker who can modify files can drop, reorder or truncate chunks of Tink files undetected, and the documentation says the opposite. Confidentiality and per-chunk authenticity (AES-GCM) are unaffected.
+* **Recommendation:** publish `tinkfile` 2.0.0 (with `cofferfile>=2.0.0`), or until then state in `UPGRADING.md`/`FORMAT.md`/`SECURITY.md` that Tink writes suite 0 in the published 1.0.x. Make the release checklist test the **published** wrappers (a CI job `pip install cofferfile==X aesfile fernetfile naclfile tinkfile` and `read_format_info` on a fresh file asserting suite 1).
+
+#### v6-C-2 — Low (CI) — The new `pip-audit` workflow audits an empty environment
+* **Where:** `.github/workflows/pip-audit.yml`, line `python -m pip install ".[zstd]"`; `pyproject.toml` `[project.optional-dependencies]`.
+* **What:** there is no `zstd` extra (`test`, `build`, `store`, `cli`, `benchmark`, `doc`). `pip` only warns. In a clean virtualenv `pip install ".[zstd]"` followed by `pip freeze` lists `cofferfile` itself and nothing else: `pyzstd`, the cipher backends and the test dependencies are never audited. The removed CircleCI job installed `.[cli]` and therefore audited `pyzstd`: this is a regression, and the workflow's own header comment ("the project with its `zstd` extra") describes what it does not do. A green run of this workflow gives a false assurance (the README badge was deliberately **not** added for that reason).
+* **Recommendation:** install an extra that exists (`.[store]`) or add `zstd = ["pyzstd"]` (see v6-C-11); also audit the wrappers' dependencies (the cipher backends); fail the job if `pip freeze` has fewer packages than expected.
+
+#### v6-C-3 — Low (release process) — The "working tree is clean" guard of `make release-check` can never fail
+* **Where:** `Makefile`, the `-@test -z "$$(git status --porcelain)" || { …; exit 1; }` recipe line.
+* **What:** the leading `-` tells `make` to ignore the exit status of that line: it prints `ERROR: the working tree is not clean` and the release goes on (reproduced with a four-line Makefile: `make: [Makefile:2: t] Error 1 (ignored)`, exit status 0). The other guards (branch, up-to-date with `origin/main`, tag, version, empty `[Unreleased]`) are effective. This matters now: the tree of this archive is dirty (uncommitted `pyproject.toml`, untracked files).
+* **Recommendation:** remove the `-`. If it was a deliberate local override, make it explicit (`ALLOW_DIRTY=1`).
+
+#### v6-C-4 — Low (supply chain) — Mutable action references in the job which publishes to PyPI
+* **Where:** `.github/workflows/python-publish.yml`: `actions/checkout@v7`, `actions/download-artifact@v8`, `pypa/gh-action-pypi-publish@release/v1` in jobs with `id-token: write`; Carries forward **v2-C-7**.
+* **What:** the new `pip-audit.yml` pins its actions by commit SHA, the workflows with the highest privilege do not. A compromised tag or the `release/v1` branch would run with the Trusted Publishing token. (PyPA recommends `release/v1`; the trade-off is a choice, but it should be a documented one.)
+* **Recommendation:** pin by SHA with a version comment, keep Dependabot's `github-actions` ecosystem (present) to update them; protect the `pypi` environment with required reviewers.
+
+#### v6-C-5 — Low — **FIXED** — The return value of `fileobj.write()` is ignored: a short write loses data silently
+* **Status:** fixed after this audit: the helper `_write_all()` loops on the count returned by `write()` at the three call sites; a return of `0` or less raises `OSError`, `None` counts as complete. Tested with sinks taking 1, 2, 7, 31, 32, 33 bytes per call, through data, `flush()` and the final chunk. The text below is the finding as audited.
+* **Where:** `EncryptFile._write_raw`, `EncryptFile.close()` (final chunk), `flush()`.
+* **What:** `self.fileobj.write(self.crypt.crypt(data))` assumes everything was written. A raw (unbuffered) object, a pipe, a socket or a non-blocking stream may accept fewer bytes. Executed: a raw sink taking 7 bytes per call received 7 of the 158 bytes produced; `close()` succeeded; the file is unreadable afterwards (`TruncatedError`). The standard library's `GzipFile` has the same weakness, but a silent loss in an *encryption* writer is more serious: the caller believes the data is safe. Files opened by name (`BufferedWriter`) are not affected.
+* **Recommendation:** loop on the returned count (`memoryview`) in one helper used by the three call sites, and raise `OSError` on a `0`/`None` return. Now covered by `test_a_short_write_on_the_sink_is_not_silently_lost` and the `test_v6_c_5_*` tests.
+
+#### v6-C-6 — Low — **FIXED** — `atomic=True` ignores the umask when `permissions=` is given
+* **Status:** fixed after this audit: the temporary file is created with `os.open(O_CREAT|O_EXCL|O_NOFOLLOW, mode)` (mode `0o600` when `permissions` is `None`), so the kernel applies the umask exactly as for a plain write; no `chmod` any more. Checked for umasks `000`, `022`, `077` and modes `None`, `0o644`, `0o666`, `0o600`, `0o000`: identical to a plain write; the mode of a replaced file is still kept. The text below is the finding as audited.
+* **Where:** `EncryptFile._open_atomic` (`os.chmod(tmp, permissions)`).
+* **What:** `permissions` is passed to `os.open` in plain mode (umask applies, documented: "the umask can only remove bits"), but applied with `chmod` in atomic mode. Executed with `umask 0o077` and `permissions=0o666`: plain write → `0o600`, atomic write → `0o666`. A process hardened with a restrictive umask which passes `permissions=0o644` for "group readable" obtains a world-readable file only when it also asks for atomicity. `SECURITY.md` now documents the difference.
+* **Recommendation:** make both modes behave the same (apply `permissions & ~umask`, reading the umask once), or document it as a feature. Now covered by `test_atomic_write_applies_the_umask_like_a_plain_write` and the `test_v6_c_6_*` tests.
+
+#### v6-C-7 — Low — **FIXED** — `atomic=True` replaces a FIFO, a device node or a socket by a regular file
+* **Status:** fixed after this audit: `_open_atomic` raises `OSError(EINVAL)` when the destination exists, once links are followed, and is not a regular file; nothing is created before the refusal. A regular file, a link to one, a dangling link and a new file still work; a plain write to a FIFO is unchanged. The text below is the finding as audited.
+* **Where:** `EncryptFile._open_atomic`, `_finish_atomic` (`os.replace`).
+* **What:** only symbolic links are tested (and documented). Executed: `os.mkfifo(p)`; `EncryptFile(p, "wb", atomic=True)`; after `close()` `p` is a regular file. As root, `atomic=True` on `/dev/null` or another node of `/dev` would destroy it. Plain mode writes *into* the special file.
+* **Recommendation:** `S_ISREG` check on an existing destination (refuse otherwise, `ValueError`), documented next to the symlink rule. Pinned by `test_atomic_write_does_not_replace_a_special_file`.
+
+#### v6-C-8 — Low — **FIXED** — `tell()` raises on a non-seekable source in read mode
+* **Status:** fixed after this audit: in read mode `tell()` returns `self._buffer.tell()`. Checked after reads of 0, 1, 299, 300, 301, 1000 and 5000 bytes, at the end of the stream and after `seek()` on a seekable source. The text below is the finding as audited.
+* **Where:** `EncryptFile.tell` → `io.BufferedIOBase.tell` → `seek(0, SEEK_CUR)` → `BufferedReader.seek`.
+* **What:** reading from a pipe or socket works, `tell()` raises `io.UnsupportedOperation: underlying stream is not seekable`; `gzip.GzipFile.tell()` returns the position on the same input. `DecryptReader.tell()` itself is correct (`_pos`); the exception comes from the inherited `tell`. Libraries which call `tell()` for progress or offsets fail on streams.
+* **Recommendation:** override `tell()` in read mode to return `self._buffer.tell()` guarded by `seekable()`, or `DecryptReader._pos` minus the buffered amount. Pinned by `test_tell_works_on_a_non_seekable_source`.
+
+#### v6-C-9 — Low — **FIXED** — `ZstdTarFile` rejects an integer `level_or_option`
+* **Status:** fixed after this audit: an `int` level is returned as is when writing and ignored when reading; `bool`, `str`, `float`, lists and tuples raise `TypeError`; a dict with a wrong key still does. A tar written with levels 1, 3 and 19 is read back. The text below is the finding as audited.
+* **Where:** `cofferfile/zstd.py`, `clean_level_or_option` (`for i in level_or_option`).
+* **What:** `pyzstd.ZstdFile(..., level_or_option=3)` is the common, documented usage and works; `ZstdTarFile(name, "w", level_or_option=3)` raises `TypeError: 'int' object is not iterable`, with a message that points at the library, not at the argument.
+* **Recommendation:** return an `int` unchanged (after rejecting `bool`), filter only dicts. Now covered by `test_zstd_tar_file_accepts_an_integer_level` and the `test_v6_c_9_*` tests.
+
+#### v6-C-10 — Low — **FIXED** — Reserved header words are ignored for **every** cipher, which also breaks forward compatibility
+* **Status:** fixed after this audit: `_check_reserved()` raises `UnsupportedVersionError` when a reserved word of a chunk header is not 0, in `Cryptor.decrypt()` and in `verify_tail()` (append mode); the check runs before the size check and before any decryption. Verified on `aes`, `fernet`, `nacl`, `tink` and the identity cipher, for each of the words 3 to 7, in the first and in the last chunk, and when appending. 2.0.0 and 2.0.1 readers still ignore these words. The text below is the finding as audited.
+* **Where:** `decode_meta`, `header_aad`, `Cryptor.decrypt`. Extends **v4-C-7** (Info), which attributed the gap to non-AEAD suites.
+* **What:** `header_aad()` rebuilds the associated data from *constants* (reserved words = 0); it never uses the words found in the file. Executed on `aes`, `fernet`, `nacl` and `tink`: setting word 3 or word 7 of every chunk to a non-zero value is accepted and the plaintext is returned. AEAD does not help since the AAD never sees the tampered value. `FORMAT.md` documents "ignored", but the consequence is more than 20 bytes of malleable metadata per chunk: a future format which gives a meaning to those words (flags, compression marker) would be **silently misread** by every 2.0.x reader instead of refused.
+* **Recommendation:** reject non-zero reserved words (`UnsupportedVersionError`, "written by a newer release") before any writer uses them. Now covered by `test_non_zero_reserved_header_words_are_refused`, `test_append_refuses_a_file_whose_headers_have_reserved_words_set`, `test_reserved_header_words_are_refused` and `test_reserved_header_words_are_written_as_zero_and_refused_otherwise`.
+
+#### v6-C-11 — Low (packaging) — Extras out of sync with the code
+* **Where:** `pyproject.toml`.
+* **What:** `cofferfile.zstd` imports `pyzstd` but no extra is called `zstd`; `store` and `cli` bring `filelock` and `click`, which nothing in the package imports (`grep` finds no use; they are leftovers of PyCoffer). `import cofferfile.zstd` without the extras is a bare `ModuleNotFoundError`. Combined with v6-C-2 this is how the audit workflow ended up auditing nothing. The sdist contains the package and the README only (no tests, `CHANGELOG.md`, `SECURITY.md`): acceptable, but downstream packagers cannot run the tests from it.
+* **Recommendation:** `zstd = ["pyzstd"]`; remove `filelock`/`click`, or the `store`/`cli` extras if unused; mention the extra in the `ImportError` of `cofferfile.zstd`.
+
+#### v6-C-12 — Info — `close()` closes the file object supplied by the caller
+* **What:** with `fileobj=`, `self.myfileobj = fileobj` regardless of who opened it, so `close()` closes it (executed: `BytesIO.closed` is `True`, so `getvalue()` raises). The attribute is documented as "internal file object to be closed, if only a filename is passed in", and `gzip.GzipFile` leaves caller objects open; `ZstdTarFile` does the opposite of `EncryptFile` ("it belongs to the caller"). The tests work around it with a `KeepBytesIO`.
+* **Recommendation:** document the ownership rule in the class docstring and `README`; changing it would be a breaking change (pinned by a characterisation test).
+
+#### v6-C-13 — Info — **PARTLY FIXED** — KDF: a boolean selects profile 1; there is no cost ceiling
+* **Status:** the boolean part is fixed after this audit (`TypeError`); `profile=2.0` is still accepted as 2 and there is still no cost ceiling, which are left open. The text below is the finding as audited.
+* **What:** `kdf_params(True)` returns profile 1 (`True == 1`), the weakest profile (`N=2**14`); `profile=2.0` is accepted as 2. The cost floors are enforced (v2-C-3 is fixed) but nothing bounds the cost: `derive(password, N=2**20)` is accepted without `allow_weak` (1 GiB, 2.1 s here), and `maxmem` is computed from the parameters, which disables OpenSSL's own memory cap. Only an application which takes `N` from untrusted input is exposed; the profile number is the intended carrier. `key_len` is validated by the cipher packages, not by the engine.
+* **Recommendation:** reject `bool` profiles; optionally a documented ceiling (for example `N <= 2**22`) overridable with an argument. Now covered by `test_a_boolean_is_not_a_kdf_profile` and `test_v6_c_13_*`.
+
+#### v6-C-14 — Info — Reader errors are not sticky
+* **What:** after an `AuthenticationError` in the middle of a file, the next `read()` raises a different exception (`TruncatedError`) because the raw position and the decryptor state no longer match; it never returns data from after the damaged chunk (checked for formats 0 and 1, so no silent skip), but the first error is not repeated. Callers which retry after an exception see a misleading second error.
+* **Recommendation:** remember the first `IntegrityError` and re-raise it on every later read until `seek(0)`.
+
+#### v6-C-15 — Info — Python 3.9 and 3.10 are end-of-life
+* **What:** `requires-python >= 3.9`; 3.9 reached end-of-life in October 2025 and 3.10 in October 2026, so the `tarfile` filter fixes that `SECURITY.md` asks users to have are no longer produced for them (3.9.25 and 3.10.20 pass the suite). The library warns (`UnpatchedTarfileWarning`, seen on 3.12.3) when the interpreter is known to be unpatched.
+* **Recommendation:** raise the floor at the next minor release, or document that tar extraction of untrusted archives needs a supported interpreter.
+
+### 4. Evidence and measurements
+
+| Check | Result |
+|---|---|
+| Test suite, CPython 3.9.25 / 3.10.20 / 3.11.18 / 3.12.3 / 3.13.18 / 3.14.6 | 1823 passed, 16 skipped on each (baseline, before this report's tests) |
+| Test suite with this report's tests (3.13.18) | 1848 passed, 16 skipped, 7 xfailed (the open findings) — **after the code fixes (v6-C-5 to -10 and -13): 1896 passed, 16 skipped, 0 xfailed** (3.13.18 only; the 3.9–3.14 matrix was run before the fix) |
+| Branch coverage of `cofferfile/` | 98 % — `__init__.py` 98 %, `formats.py` 98 %, `errors.py` 87 %, `kdf.py` / `zstd.py` / `decorator.py` 100 % |
+| `ruff check cofferfile`, `bandit -r cofferfile` | no finding |
+| Mutation fuzzing (`aes`, `fernet`, `nacl`, `tink`, identity; chunk sizes 1…1000; formats 0 and 1; `allow_legacy` on/off; 7 read strategies) | 12,000 cases under the final oracle: 0 unexpected silent result, 0 undocumented exception, 0 timeout (10 s), 0 `MemoryError`. A first run of 18,000 cases with a coarser oracle only flagged legacy-format and identity-cipher cases, which is what the refined oracle encodes. Outcomes were spread over `AuthenticationError`, `IntegrityError`, `TruncatedError`, `LegacyFormatError`, `UnsupportedVersionError`, `ValueError` |
+| Model-based reader test (random `read`, `readinto`, `read1`, `readline`, `seek` from all origins, `tell`, `readall`; raw block 1 B…64 KiB; chunks 1 B…64 KiB; both formats) | ≈16,000 cases, 0 divergence |
+| Memory, 48 MiB file in 4 MiB chunks read by 8 KiB calls | 16.3 MiB peak (≈4× a chunk) |
+| Time, 4,000,000 one-byte `read(1)` calls / 32 MiB by 100 kB calls / `seek(-1, SEEK_END)` on 32 MiB | ≈1 s / 0.05 s / 0.08 s |
+| Hostile chunk (header announces 60 MiB, then random bytes), `aes` | refused after reading it; peak Python memory ≈4× the chunk (≈240 MiB); with `max_chunk_size=1 MiB` it is refused at the header, with no allocation |
+| `cofferfile` 2.0.1 sdist and wheel from PyPI vs tag `v2.0.1` | byte-identical (all six modules) |
+| Wheel / sdist built from this tree | wheel: `cofferfile/*.py` + `LICENSE`; sdist: package, README and metadata; `twine check` passes |
+
+Reproduction of the proofs of concept: each one is a few lines of Python against the public API; the ones that matter are pinned in `tests/test_audit_v6_boundaries.py` (7 `xfail(strict=True)` tests when the report was written, each verified to fail for the reason stated in its marker; none is left, the markers were removed as the findings were fixed).
+
+### 5. Status of earlier findings against 2.0.2
+
+| ID | Subject | Status in 2.0.2 |
+|---|---|---|
+| v2-C-1 | Suite-0 downgrade on Fernet / NaCl | **Fixed** — rewriting the format and suite words to 0 is refused by `aes`, `fernet`, `nacl`, `tink` (git). Not fixed in the published `tinkfile` (**v6-C-1**) |
+| v2-C-2 / v4-C-4 | `max_chunk_size` unreachable / 64 MiB unauthenticated buffer | **Fixed / mitigated** — configurable through `open(..., max_chunk_size=)` for the wrappers; amplification measured at ≈4× |
+| v2-C-3 | KDF cost floors | **Fixed** for floors; no ceiling (**v6-C-13**, Info) |
+| v2-C-4 | Whole streams of other files can be spliced | **Open by design**, documented in `FORMAT.md`; bind a name or id yourself |
+| v2-C-5 | `atomic=True` rejects long names | **Fixed** (a 250-character name works) |
+| v2-C-6 | Published packages are not the audited code | `cofferfile` **OK** (byte-identical); `tinkfile` **open** (**v6-C-1**) |
+| v2-C-7 | CI / repository hygiene | **Partly** — new workflow pins by SHA, publication workflows do not (**v6-C-4**) |
+| v2-C-10 | Write-mode `seek()` can write gigabytes | **Open, documented** |
+| v4-C-1 | Legacy chunk injection when `allow_legacy=True` | **Open by design.** Reproduced (a format-0 chunk from another file spliced between two sealed streams is accepted; refused with `allow_legacy=False`). Assessed **Low** rather than Medium: an attacker who owns a format-0 chunk of the same key could equally splice a whole format-1 stream (v2-C-4), so the extra power is one chunk of granularity. Use `allow_legacy=False` for data written only by 2.x |
+| v4-C-2 | `atomic=True` symlink TOCTOU | **Reviewed, not exploitable as described**: `os.replace` replaces the link itself and never writes through it; the symlink test is a best-effort refusal. Special files are the real gap (**v6-C-7**) |
+| v4-C-3 | `ZstdTarFile` ignores `fileobj` | **Fixed** (`fileobj` is honoured and not closed) |
+| v4-C-5 | `read_format_info` hard-codes the limit | **Fixed** for the limit (`max_chunk_size=`); reserved words: **fixed** (v6-C-10) |
+| v4-C-6 | `tell()` in write mode fragments chunks | **Fixed** (5 one-byte writes with `tell()` produce one data chunk) |
+| v4-C-7 | Reserved words not validated | **Fixed** in 2.0.2 after this audit (**v6-C-10**) |
+| v4-C-8 | `reify` thread safety | Open, Info (idempotent) |
+| v4-C-9 | Release parity of the wrappers | **v6-C-1** |
+| v5-2, v5-4 (report not archived here) | Reader streaming; `permissions` validation | **Fixed**, verified (§2, §4) |
+| v1 `F-n`, v3 | — | Not re-verified one by one; their regression tests are part of the suite, which passes on six Python versions |
+
+### 6. Reviewed without finding
+
+Chunk framing and the counter / stream-id / final-flag state machine (including streams after streams, append, empty files, a zero-length chunk, the final marker alone); `verify_tail` and the append path; every `mode` string; construction order ("a bad key never truncates the destination", checked); `abort()` and the context manager; atomic temporary file (`mkstemp`, `0600`, `fsync` of the file and of the directory, removal on every error path); `nofollow` and default `0600`; the tar extraction filter wiring on 3.9–3.14; exception translation of the backends (`authentication_error`); absence of secrets in logs and messages; `decrypt()` with arbitrary `size` and partial headers; truncation at every offset; trailing bytes of 1…65 bytes; `read(sys.maxsize)` (raises `OverflowError` exactly like `gzip` and `bz2`, from `io.BufferedReader`, not a defect); `pip`-installable wheel contents.
+
+### 7. Limits of this audit
+
+Run on Linux (x86-64) only; Windows and macOS semantics of `os.replace`, `fsync`, `O_NOFOLLOW` and file permissions were read, not executed. The cipher packages were exercised through the engine and their public API, their source was not audited; `tinkfile` 2.0.0 was taken from the GitHub default branch at the time of the audit. Repository settings that are not in the files (branch protection, PyPI Trusted Publishing configuration, required reviewers) were not visible. No concurrent-race exploit was attempted (TOCTOU, two appenders); those paths were reviewed by reading. `FORMAT.md`, `BENCHMARK.md`, `RUNTIME.md`, `LICENSE`, `.github/` and `docs/` are not in the archive; they were read from the git history (`HEAD`) where needed and **not modified**, except `FORMAT.md`, supplied afterwards, which now documents v6-C-1 (which packages write suite 1) and v6-C-10 (reserved words ignored with every cipher); revisit those two passages when the findings are fixed.
+
+### 8. Suggested order of work
+
+1. **Before publishing 2.0.2:** remove the `-` in `release-check` (v6-C-3); fix the audit workflow extra (v6-C-2, v6-C-11); decide the `tinkfile` question (publish 2.0.0 or document, v6-C-1).
+2. **Done since the audit:** short writes (v6-C-5), umask and `S_ISREG` in atomic mode (v6-C-6, v6-C-7), `tell()` (v6-C-8), integer zstd level (v6-C-9), reserved words (v6-C-10), bool profile (v6-C-13).
+3. **Next minor:** sticky reader errors (v6-C-14), raise `requires-python` (v6-C-15), SHA-pin the publication workflows (v6-C-4).
 
 ---
 

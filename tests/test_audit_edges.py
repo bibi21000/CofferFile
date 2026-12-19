@@ -18,6 +18,7 @@ from cofferfile import (
     Cryptor,
     EncryptFile,
     TruncatedError,
+    UnsupportedVersionError,
 )
 from cofferfile.formats import StreamState, get_chunk_format
 
@@ -104,16 +105,20 @@ def identity_chunk(cryptor, data, final=True):
         cryptor.SUITE_VERSION, 0, 0, 0, 0, 0) + payload
 
 
-def test_reserved_header_words_are_ignored_characterization():
-    """Audit finding F-4: the 5 reserved words of a chunk header are neither
-    checked nor authenticated (a reader rebuilds its associated data with
-    zeros). Flipping them changes nothing today, but a future format storing
-    flags there must bump the format version, not reuse these words."""
+def test_reserved_header_words_are_refused():
+    """Audit findings F-4 / v4-C-7 / v6-C-10 (fixed in 2.0.2): the 5 reserved words of a chunk
+    header are not authenticated (a reader rebuilds its associated data with zeros), so the
+    reader refuses any chunk where one is not 0. A future release which gives them a meaning
+    is then refused by this one ("newer release") instead of being silently misread."""
     cryptor = IdentityCryptor()
     payload = identity_chunk(cryptor, b"hello")[META_SIZE:]
-    tampered = META_STRUCT.pack(len(payload), 1, 0, 0xDEAD, 1, 2, 3, 4) + payload
-    reader = IdentityCryptor()
-    assert reader.decrypt(tampered) == b"hello"
+    ok = META_STRUCT.pack(len(payload), 1, 0, 0, 0, 0, 0, 0) + payload
+    assert IdentityCryptor().decrypt(ok) == b"hello"
+    for word in range(3, 8):
+        words = [len(payload), 1, 0, 0, 0, 0, 0, 0]
+        words[word] = 1
+        with pytest.raises(UnsupportedVersionError, match="reserved"):
+            IdentityCryptor().decrypt(META_STRUCT.pack(*words) + payload)
 
 
 def test_announced_size_equal_to_the_limit_waits_instead_of_failing():

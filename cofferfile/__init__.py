@@ -12,12 +12,12 @@ import errno
 import io
 import logging
 import os
+import secrets
 import shutil
 import stat
 import struct
 import sys
 import tarfile
-import tempfile
 import unicodedata
 import warnings
 from typing import NamedTuple
@@ -57,11 +57,23 @@ EXCLUSIVE = 'xb'
 #   0 : size of the encrypted payload
 #   1 : chunk format version (0 : legacy, see cofferfile.formats)
 #   2 : cipher suite version (see Cryptor.SUITE_VERSION)
-#   3-7 : reserved, written as 0
+#   3-7 : reserved, written as 0, REFUSED when not 0 (a later release may give them a meaning)
 META_CHUNK = 4
 META_RESERV = 7
 META_SIZE = META_RESERV * META_CHUNK + META_CHUNK
 META_STRUCT = struct.Struct('<8I')
+META_RESERVED_OFFSET = 3 * META_CHUNK  # first byte of the reserved words
+
+
+def _check_reserved(meta):
+    """Refuse a chunk header whose reserved words (3 to 7) are not 0.
+
+    The reserved words are not authenticated by any cipher, so nothing else would notice a change;
+    and a release which gives them a meaning must not be silently misread by this one.
+    """
+    if any(meta[META_RESERVED_OFFSET:META_SIZE]):
+        raise UnsupportedVersionError(
+            "Chunk header with non-zero reserved words: written by a newer release, or corrupted")
 # Import-time check of two constants of this module, not the check of an input
 assert META_STRUCT.size == META_SIZE  # nosec B101
 
@@ -210,6 +222,28 @@ class BaseStream(io.BufferedIOBase):
         # ~ if not self.seekable():
             # ~ raise io.UnsupportedOperation("The underlying file object "
               # ~ "does not support seeking")
+
+
+def _write_all(fileobj, data):
+    """Write the whole of ``data``: ``write()`` of a raw object (pipe, socket,
+    ``io.RawIOBase``) may take fewer bytes than given (finding v6-C-5).
+
+    A ``write()`` returning ``None`` (a file-like object which does not say) is
+    taken as having written everything. One which takes nothing raises, instead
+    of looping for ever."""
+    view = memoryview(data)
+    total = view.nbytes
+    done = 0
+    while done < total:
+        taken = fileobj.write(view[done:] if done else view)
+        if taken is None or taken >= total - done:
+            return
+        if taken <= 0:
+            raise OSError(errno.EIO, f"The output accepted no data (write() returned {taken!r})")
+        done += taken
+
+
+_ATOMIC_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
 
 
 def _check_permissions(permissions):
@@ -810,6 +844,7 @@ class Cryptor:
             if len(head) < META_SIZE:
                 raise TruncatedError("File ends inside a chunk header: cannot append")
             length, format_version, suite = META_STRUCT.unpack(head)[:3]
+            _check_reserved(head)
             if length > self.max_chunk_size:
                 raise ValueError(f"Encrypted chunk too large ({length} bytes, "
                     f"maximum is {self.max_chunk_size}) : not a coffer file ?")
@@ -873,6 +908,7 @@ class Cryptor:
                         self._need = META_SIZE
                         break
                     # The header is not authenticated : never trust it blindly
+                    _check_reserved(view[beg:beg + META_SIZE])
                     if size_data > self.max_chunk_size:
                         raise ValueError(f"Encrypted chunk too large ({size_data} bytes, "
                             f"maximum is {self.max_chunk_size}) : corrupted or malicious file")
@@ -1220,7 +1256,9 @@ class EncryptFile(BaseStream):
         self._check_not_closed()
         if self.mode == WRITE:
             return self._written
-        return super().tell()
+        # Not ``super().tell()``, which is ``seek(0, 1)`` and so needs a seekable
+        # source: the position is known, it is what was read (finding v6-C-8).
+        return self._buffer.tell()
 
     def write(self, data):
         """Write a byte string to the file.
@@ -1247,7 +1285,7 @@ class EncryptFile(BaseStream):
             data = data.tobytes()
 
         if length > 0:
-            self.fileobj.write(self.crypt.crypt(data))
+            _write_all(self.fileobj, self.crypt.crypt(data))
             self.size += length
             self.offset += length
 
@@ -1305,7 +1343,7 @@ class EncryptFile(BaseStream):
                     # End-of-stream marker (and content of a new empty file)
                     tail = self.crypt.finish(new_file=self._new_file)
                     if tail:
-                        fileobj.write(tail)
+                        _write_all(fileobj, tail)
                     if self._atomic_tmp is not None:
                         # Durable before the rename
                         fileobj.flush()
@@ -1425,19 +1463,41 @@ class EncryptFile(BaseStream):
         if os.path.isdir(dest):
             # Same error as without atomic, at once: not after all the data was written
             raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), dest)
+        try:
+            dest_mode = os.stat(dest).st_mode
+        except OSError:
+            dest_mode = None  # new file (or a dangling link, which is replaced)
+        if dest_mode is not None and not stat.S_ISREG(dest_mode):
+            # A FIFO, a device or a socket would be unlinked and replaced by a regular
+            # file, which is not an atomic write of it (finding v6-C-7)
+            raise OSError(errno.EINVAL,
+                          "atomic=True can only replace a regular file or create one", dest)
         directory = os.path.dirname(os.path.abspath(dest))
         # A short, fixed name: it must not embed the destination's name, which may
         # already be as long as the file system allows (finding v2-C-5).
-        fd, tmp = tempfile.mkstemp(dir=directory, prefix='.coffer-', suffix='.tmp')
+        #
+        # Created like a plain file: with the mode asked for (0600 by default) to which
+        # the kernel applies the umask, never widened afterwards (finding v6-C-6).
+        flags = (os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0)
+                 | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_CLOEXEC', 0))
+        mode = 0o600 if permissions is None else permissions
+        for _ in range(100):
+            name = ''.join(secrets.choice(_ATOMIC_ALPHABET) for _ in range(8))
+            tmp = os.path.join(directory, '.coffer-' + name + '.tmp')
+            try:
+                fd = os.open(tmp, flags, mode)
+                break
+            except FileExistsError:
+                continue
+        else:
+            raise FileExistsError(errno.EEXIST, "No free temporary file name", directory)
         try:
             fileobj = os.fdopen(fd, 'wb')
         except BaseException:
             os.close(fd)
             os.unlink(tmp)
             raise
-        if permissions is not None:
-            os.chmod(tmp, permissions)
-        else:
+        if permissions is None:
             try:
                 shutil.copymode(dest, tmp)  # keep the permissions of the replaced file
             except OSError:
@@ -1481,7 +1541,7 @@ class EncryptFile(BaseStream):
         if self.mode == WRITE:
             self._buffer.flush()
             # Ensure the compressor's buffer is flushed
-            self.fileobj.write(self.crypt.flush())
+            _write_all(self.fileobj, self.crypt.flush())
             self.fileobj.flush()
 
     def fileno(self):

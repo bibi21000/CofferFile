@@ -8,6 +8,78 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 ## [Unreleased]
 
 
+## [2.0.2] - 2026/12/19
+
+No change of the file format, of the cipher suites or of the key derivation profiles: files and keys
+written by 2.0.0 and 2.0.1 are read as before, and the files written by 2.0.2 are read by 2.0.0 and 2.0.1.
+
+### Fixed
+
+- **The reader decrypted faster than it was read** (audit v5-2). `DecryptReader.read(size)` pulled a block of
+  ciphertext at every call, even when plaintext was already decrypted and waiting. With a `size` smaller than a
+  block (the 8 KiB of `io.BufferedReader`, `io.TextIOWrapper`, `readline()`...) the plaintext piled up to the size
+  of the file (memory proportional to the file instead of to a chunk) and the surplus, a `bytes` sliced again at
+  each call, made the time quadratic for big chunks. The plaintext which is waiting is now delivered before more
+  ciphertext is read, and kept in a `bytearray` (consuming its beginning is O(1)).
+- `seek()` in read mode (and the first `seek()` from the end, which reads the whole file to learn its size) skips
+  by blocks of 1 MiB (`SEEK_BLOCK_SIZE`) instead of 8 KiB.
+- **`permissions` is validated** (audit v5-4), before anything is opened or truncated, in every mode and with
+  `atomic=True`. `permissions=-1` used to create the file with the mode `0o7777`, the set-id and sticky bits were
+  accepted, and a `str` failed late. Anything but `None` or an `int` from `0` to `0o777` (a `bool` included) raises
+  `ValueError`.
+
+- **The reserved header words (3 to 7) are refused when they are not 0** (audit v6-C-10). They were ignored
+  with every cipher (no cipher authenticates them), so about 20 bytes per chunk were malleable, and a future
+  release giving them a meaning would have been silently misread. `Cryptor.decrypt()` and `verify_tail()`
+  (append mode) now raise `UnsupportedVersionError`. No release ever wrote anything but 0 there, so no existing
+  file is affected. `decode_meta()` is unchanged.
+
+- **A short write on the output is no longer lost** (audit v6-C-5). `fileobj.write()` of a raw object (pipe,
+  socket, `io.RawIOBase`, non-blocking stream) may accept fewer bytes than given; the engine ignored the count and
+  dropped the rest silently. Data, `flush()` and the end-of-stream chunk now loop until everything is written; a
+  `write()` which takes nothing (`0` or a negative number) raises `OSError` instead of looping for ever, and one
+  which returns `None` is taken as having written everything.
+- **`atomic=True` applies the umask like a plain write** (audit v6-C-6). With `permissions=0o666` and `umask 077`
+  a plain write created `0o600` but an atomic write `0o666` (the temporary file was `chmod`ed). The temporary file is
+  now created directly with the requested mode (`0o600` by default), so the kernel applies the umask, and is never
+  widened afterwards. Its name is still `.coffer-XXXXXXXX.tmp`, drawn with `secrets`; a name already taken is
+  retried. A replaced file still keeps its own permission bits when `permissions` is not given.
+
+- **`atomic=True` no longer replaces a FIFO, a device or a socket** (audit v6-C-7). Only symbolic links were
+  considered: a FIFO was unlinked and replaced by a regular file. The destination, when it exists, must now be a
+  regular file (a link to one is fine, as before), otherwise `OSError(EINVAL)` is raised when the file is opened,
+  before anything is created. Without `atomic`, writing to a FIFO is unchanged.
+- **`tell()` works on a non-seekable source in read mode** (audit v6-C-8): a pipe or a socket raised
+  `io.UnsupportedOperation` (`gzip.GzipFile.tell()` works). It returns the number of bytes read so far.
+- **`ZstdTarFile` accepts an integer `level_or_option`** (audit v6-C-9), as `pyzstd.ZstdFile` does:
+  `ZstdTarFile(name, "w", level_or_option=3)` raised `TypeError`. When reading, an integer is ignored (as the
+  compression options of a dict already were); a `bool`, a `str`, a `float`... raises `TypeError`.
+- **A boolean is refused as a KDF profile** (audit v6-C-13): `profile=True` selected profile 1, the weakest one,
+  because `True == 1`. `KdfProfiles.params()` (so `kdf_params()` and `derive()`) raises `TypeError`.
+
+### Changed
+
+- `Cryptor.unsent_data` (the plaintext already decrypted and not yet delivered) is a `bytearray`, it was a `bytes`.
+  It only matters to code which reads this attribute of a decryptor: `Cryptor.decrypt()` still returns `bytes`.
+- New constant `cofferfile.SEEK_BLOCK_SIZE` (1 MiB).
+
+### Documentation
+
+- FORMAT.md: the bytes are unchanged; it now says which cipher packages write suite 1 (the published `tinkfile` 1.0.1 still
+  writes suite 0) and that the reserved header words are refused when not 0 (2.0.2 and later).
+- UPGRADING.md has an *Upgrading from 2.0.0 or 2.0.1 to 2.0.2* section; SECURITY.md documents the validation of
+  `permissions`, the memory a reader needs and the audit reports; README.md links to AUDITS.md.
+- AUDITS.md: report v6.0 (2026-12-19, Claude Sonnet 5.5), in first position. `tests/test_audit_v6_boundaries.py`
+  adds its boundary tests; the findings which are still open are pinned by `xfail(strict=True)` tests.
+
+### Development
+
+- The audit of the dependencies (`pip-audit`) moved from CircleCI to a GitHub Actions workflow
+  (`.github/workflows/pip-audit.yml`: Python 3.9 to 3.14, every push, pull request and week, actions pinned by
+  commit SHA).
+- New tests: `tests/test_read_streaming.py` and `tests/test_permissions_validation.py`.
+
+
 ## [2.0.1] - 2026/12/17
 
 ### Changed

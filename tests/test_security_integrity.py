@@ -7,6 +7,8 @@ import struct
 import pytest
 
 import cofferfile
+from cofferfile import UnsupportedVersionError
+
 from .conftest import KeepBytesIO, split_chunks
 
 META = cofferfile.META_SIZE
@@ -144,18 +146,25 @@ def test_trailing_garbage_is_not_silently_accepted(cipher, sample_data):
             cipher.decrypt(blob + junk)
 
 
-def test_reserved_header_words_are_written_as_zero_and_ignored(cipher, sample_data):
-    """Words 3 to 7 of the header are reserved for later: written as 0, and
-    ignored when reading (they are not authenticated), so a future release can
-    use them without breaking the files written today."""
+def test_reserved_header_words_are_written_as_zero_and_refused_otherwise(cipher, sample_data):
+    """Words 3 to 7 of the header are reserved for later: written as 0. No cipher
+    authenticates them, so the reader refuses a chunk where one is not 0 (2.0.2,
+    audit v6-C-10): a release which gives them a meaning is refused by this one
+    instead of being silently misread."""
     blob = bytearray(cipher.encrypt(sample_data, chunk_size=1024))
-    pos = 0
+    assert cipher.decrypt(bytes(blob)) == sample_data
+    positions, pos = [], 0
     while pos < len(blob):
         size = struct.unpack("<I", blob[pos:pos + 4])[0]
         assert bytes(blob[pos + 12:pos + META]) == b"\0" * (META - 12)
-        blob[pos + 12:pos + META] = b"\xff" * (META - 12)
+        positions.append(pos)
         pos += META + size
-    assert cipher.decrypt(bytes(blob)) == sample_data
+    for word in range(3, 8):
+        for target in (positions[0], positions[-1]):      # first and last chunk
+            mutated = bytearray(blob)
+            mutated[target + 4 * word] = 1
+            with pytest.raises(UnsupportedVersionError):
+                cipher.decrypt(bytes(mutated))
 
 
 # ------------------------------------------------------------ keys and logs

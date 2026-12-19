@@ -55,14 +55,20 @@ Things to do on your side:
 * **Untrusted files.** A reader allocates a chunk *before* it can authenticate it.
   The default limit is 64 MiB; pass `max_chunk_size` (for example
   `max_chunk_size=1024 * 1024`) when you open files you do not trust and know the
-  `chunk_size` they were written with.
+  `chunk_size` they were written with. The memory of a reader depends on the size of
+  a chunk, not on the size of the file (since 2.0.2, whatever the size of the
+  `read()` calls): measured, about 4 times the size of the encrypted chunk, so a
+  hostile chunk of 60 MiB costs about 240 MiB of RAM with the default limit.
 * **tar archives.** `extract()` and `extractall()` use the `data` filter of
   `tarfile`, which was bypassable (CVE-2025-4517 and related CVEs) before Python
   3.9.23, 3.10.18, 3.11.13, 3.12.11 and 3.13.4. Run a patched Python when you
   extract an archive you do not fully trust. Where the interpreter has no extraction
   filter at all, `UnsafeExtractionError` is raised.
 * **Permissions.** New files are created with mode 0600 (`permissions=` for another
-  mode); a file which is replaced by `atomic=True` keeps its permission bits, but not
+  mode). `permissions=` must be an `int` from `0` to `0o777`, anything else raises
+  `ValueError` before the file is opened (since 2.0.2). The umask can only
+  remove bits, with or without `atomic=True` (both create the file the same way since 2.0.2).
+  A file which is replaced by `atomic=True` keeps its permission bits, but not
   its owner (see [Atomic writes](#atomic-writes-atomictrue)).
 
 ## Atomic writes (`atomic=True`)
@@ -103,9 +109,12 @@ If one of these matters (backups with hard links, files owned by another user, a
 symbolic link you want to keep), do not use `atomic=True` for that file: write to a
 temporary file yourself and copy what you need, or write in place.
 
-The reports in [AUDITS.md](AUDITS.md) were produced with AI models: they record what
-was checked and what was found, they are **not** the certification of an independent
-audit.
+## Security audits
+
+The reports in [AUDITS.md](AUDITS.md), newest first, were produced with AI models: they
+record what was checked and what was found, they are **not** the certification of an
+independent audit. The findings which are still open are pinned by `xfail(strict=True)`
+tests, which fail when the defect is fixed so that the report is updated.
 
 ## Cipher packages
 

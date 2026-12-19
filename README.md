@@ -24,6 +24,8 @@ https://github.com/bibi21000/TinkFile or https://github.com/bibi21000/AesFile fo
 ## Security
 
 * Read [SECURITY.md](https://github.com/bibi21000/CofferFile/blob/main/SECURITY.md): how to report a vulnerability, what is protected and what is not.
+* [AUDITS.md](https://github.com/bibi21000/CofferFile/blob/main/AUDITS.md): the security and robustness audit reports, newest first
+  (produced with AI models: they record what was checked and found, they are not the certification of an independent audit).
 * **Upgrading from 1.x**: 2.0 is a major release, the files it writes can not be read by 1.0.x
   ([UPGRADING.md](https://github.com/bibi21000/CofferFile/blob/main/UPGRADING.md)).
 * Opening a file you do not trust: lower `max_chunk_size`, and do not act on the data before the end

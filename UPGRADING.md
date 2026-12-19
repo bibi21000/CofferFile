@@ -19,7 +19,7 @@ Three independent things are versioned:
 |---------|--------------------------------------|-------|
 | before 1.0.0 | 0 / 0 | 0 / 0 |
 | 1.0.x   | 1 / 0 | chunk formats 0 and 1, suite 0 |
-| **2.0.0** | 1 / **1** | everything above, and suite 1 |
+| **2.0.0 - 2.0.2** | 1 / **1** | everything above, and suite 1 |
 
 The bytes are described in [FORMAT.md](FORMAT.md).
 
@@ -31,8 +31,38 @@ The bytes are described in [FORMAT.md](FORMAT.md).
 
 | you use | read |
 |---------|------|
+| **2.0.0 or 2.0.1** | [Upgrading from 2.0.0 or 2.0.1 to 2.0.2](#upgrading-from-200-or-201-to-202) |
 | **1.0.x** (`cofferfile`, `fernetfile`, `naclfile`, `tinkfile` 1.0.x or `aesfile` 1.0.0) | [Upgrading from 1.0.x to 2.0](#upgrading-from-10x-to-20) |
 | a release **before 1.0** (files without format versions) | [Upgrading from a release before 1.0](#upgrading-from-a-release-before-10), then the 1.0.x section above it: 2.0 is where you end up |
+
+### Upgrading from 2.0.0 or 2.0.1 to 2.0.2
+
+Nothing to migrate: the files, the cipher suites and the key derivation profiles are
+unchanged, in both directions (2.0.0 and 2.0.1 read what 2.0.2 writes). What may show:
+
+- `permissions=` is validated: only `None` or an `int` from `0` to `0o777` is accepted. A
+  `bool`, a `str`, a negative number or a value with the set-id / sticky bits (`0o4755`)
+  now raises `ValueError` when the file is opened, instead of creating a file with an
+  unexpected mode (`-1` gave `0o7777`).
+- Reading with small `read()` sizes (`io.BufferedReader`, `io.TextIOWrapper`,
+  `readline()`) no longer accumulates the plaintext: memory is about four times a chunk,
+  and the time is linear. Big files read in text mode are the ones which benefit.
+- A chunk header whose reserved words (3 to 7) are not 0 is now refused with
+  `UnsupportedVersionError` (also when opening a file in append mode). No release has
+  ever written anything else than 0 there: only a corrupted file, or one written by a
+  future release, is concerned. 2.0.0 and 2.0.1 still ignore these words.
+- `atomic=True` with `permissions=` now obeys the umask, as a plain write does (it used to
+  ignore it): with `permissions=0o666` and `umask 077` the file is `0o600`, it was `0o666`. If you
+  relied on the old behaviour to get a mode wider than your umask allows, `chmod` the file after
+  closing it.
+- A sink whose `write()` takes fewer bytes than given (pipe, socket, raw stream) now receives all of the
+  data, where the rest used to be lost silently; one which takes nothing raises `OSError`.
+- `atomic=True` on an existing destination which is not a regular file (FIFO, device, socket) now raises
+  `OSError` when opened, instead of replacing it by a regular file.
+- `profile=True` / `profile=False` (KDF) now raise `TypeError`; pass the number (`1`, `0`) you meant.
+  `ZstdTarFile(..., level_or_option=<int>)` is now accepted, and `tell()` works on a non-seekable source.
+- Code which reads the attribute `Cryptor.unsent_data` finds a `bytearray` (it was
+  `bytes`); `decrypt()` still returns `bytes`. `cofferfile.SEEK_BLOCK_SIZE` is new.
 
 ### Upgrading from 1.0.x to 2.0
 
@@ -201,7 +231,7 @@ The same works with `aesfile.zstd`, `aesfile.tar` (extract and re-add the member
 The size word of the header is not part of it (it is not known before the data
 is encrypted, and a wrong size cuts the chunk at the wrong place, which fails
 the authentication anyway). The reserved words (3 to 7) are not authenticated
-either: the readers ignore them.
+either: since 2.0.2 the readers refuse a chunk where one is not 0.
 
 For Fernet and NaCl, a suite 0 chunk whose decrypted data starts with the copy of a
 header is **refused** (`AuthenticationError`, since 2.0): that is what a suite 1
