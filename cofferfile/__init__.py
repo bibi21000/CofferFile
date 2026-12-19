@@ -67,6 +67,8 @@ assert META_STRUCT.size == META_SIZE  # nosec B101
 
 # These one are default for class instanciation
 BUFFER_SIZE = 1024 * 64
+SEEK_BLOCK_SIZE = 1024 * 1024
+"""Size of the blocks read and dropped by :meth:`DecryptReader.seek` to reach a position."""
 CHUNK_SIZE = BUFFER_SIZE - META_SIZE
 WRITE_BUFFER_SIZE = 5 * BUFFER_SIZE
 
@@ -210,6 +212,20 @@ class BaseStream(io.BufferedIOBase):
               # ~ "does not support seeking")
 
 
+def _check_permissions(permissions):
+    """``permissions`` is ``None`` or an ``int`` from 0 to ``0o777``: ValueError otherwise.
+
+    ``-1`` used to create a file with the mode ``0o7777``, and the set-id and sticky bits were
+    accepted. Checked before anything is opened, whatever the mode is.
+    """
+    if permissions is None:
+        return
+    if isinstance(permissions, bool) or not isinstance(permissions, int) \
+            or not 0 <= permissions <= 0o777:
+        raise ValueError(f"Invalid permissions: {permissions!r} "
+            "(expected None or an int between 0 and 0o777)")
+
+
 class DecryptReader(io.BufferedIOBase):
     """Adapts the decryptor API to a RawIOBase reader API"""
 
@@ -271,6 +287,15 @@ class DecryptReader(io.BufferedIOBase):
             return self.readall()
         if not size or self._eof:
             return b""
+        if getattr(self._decryptor, "unsent_data", None):
+            # Plaintext is already decrypted and waiting: deliver it before reading more
+            # ciphertext. Reading a block at every call, whatever the size asked, made the
+            # reader decrypt faster than it was read when ``size`` is smaller than the block
+            # (the default 8 KiB of io.BufferedReader is): the plaintext piled up to the size
+            # of the file.
+            data = self._decryptor.decrypt(b"", size)
+            self._pos += len(data)
+            return data
         data = None  # Default if EOF is encountered
         # Depending on the input data, our call to the decryptor may not
         # return any data. In this case, try again after reading another block.
@@ -348,7 +373,7 @@ class DecryptReader(io.BufferedIOBase):
         elif whence == io.SEEK_END:
             # Seeking relative to EOF - we need to know the file's size.
             if self._size < 0:
-                while self.read(io.DEFAULT_BUFFER_SIZE):
+                while self.read(SEEK_BLOCK_SIZE):
                     pass
             offset = self._size + offset
         else:
@@ -362,7 +387,7 @@ class DecryptReader(io.BufferedIOBase):
 
         # Read and discard data until we reach the desired position.
         while offset > 0:
-            data = self.read(min(io.DEFAULT_BUFFER_SIZE, offset))
+            data = self.read(min(SEEK_BLOCK_SIZE, offset))
             if not data:
                 break
             offset -= len(data)
@@ -448,7 +473,9 @@ class Cryptor:
         # (header included) needed to complete it.
         self.unused_data = None
         self._need = 0
-        self.unsent_data = b''
+        # Plaintext already decrypted and not delivered yet (the caller asked for less than a
+        # chunk holds). A bytearray: consuming its beginning is O(1), unlike slicing bytes.
+        self.unsent_data = bytearray()
         self.pos = 0
         log.debug("Cryptor initialized")
 
@@ -865,17 +892,24 @@ class Cryptor:
                     beg = end
             finally:
                 view.release()
-        ret = self.unsent_data + b"".join(parts)
-        if self.eof is True and len(ret) > 0:
+        pending = self.unsent_data
+        for part in parts:
+            pending += part
+        if self.eof is True and len(pending) > 0:
             self.eof = False
-        if self.eof is True and len(ret) == 0:
+        if self.eof is True and len(pending) == 0:
             self.needs_input = False
             return None
-        if size > 0 and len(ret) > size:
-            self.unsent_data = ret[size:]
-            ret = ret[:size]
+        if size > 0 and len(pending) > size:
+            # Deliver the beginning, keep the rest without copying it (``ret[size:]`` made
+            # the cost of a read proportional to what was left: quadratic for a big chunk
+            # read by small blocks).
+            with memoryview(pending) as view:
+                ret = bytes(view[:size])
+            del pending[:size]
         else:
-            self.unsent_data = b''
+            ret = bytes(pending)
+            pending.clear()
         return ret
 
 
@@ -1014,7 +1048,8 @@ class EncryptFile(BaseStream):
         not be read. A missing or empty file is treated as a new one. The check
         needs a readable and seekable file object, it is skipped otherwise.
 
-        ``permissions`` (for example ``0o644``) sets the mode of a file this
+        ``permissions`` (for example ``0o644``, an ``int`` from 0 to ``0o777``:
+        ``ValueError`` otherwise, set-id and sticky bits included) sets the mode of a file this
         call creates; without it a created file is **private** (``0o600``),
         whatever the umask is (the umask can only remove permission bits).
         The mode of an existing file is never changed. With
@@ -1031,6 +1066,7 @@ class EncryptFile(BaseStream):
         if cryptor is not None and not isinstance(cryptor, str):
             raise TypeError(f"Invalid cryptor: {cryptor!r} "
                 "(must be the registered name of a cryptor, as a str)")
+        _check_permissions(permissions)
         # Keep the object safe for close() / __del__ if the constructor fails
         self.fileobj = None
         self._aborted = False
