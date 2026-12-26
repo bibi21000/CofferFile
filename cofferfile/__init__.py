@@ -497,7 +497,9 @@ class Cryptor:
         self.chunk_size = chunk_size
         self.max_chunk_size = max_chunk_size
         self.format_version = format_version
-        self.allow_legacy = bool(allow_legacy)
+        if not isinstance(allow_legacy, bool):
+            raise TypeError(f"Invalid allow_legacy: {allow_legacy!r} (must be a bool)")
+        self.allow_legacy = allow_legacy
         self._wstate = StreamState()   # stream being written
         self._rstate = StreamState()   # stream being read
         self._marks = 0
@@ -1357,7 +1359,13 @@ class EncryptFile(BaseStream):
             try:
                 if myfileobj:
                     self.myfileobj = None
-                    myfileobj.close()
+                    try:
+                        myfileobj.close()
+                    except BaseException:
+                        # A close error means the output was not successfully
+                        # closed: never publish an atomic temporary file.
+                        done = False
+                        raise
             finally:
                 self._finish_atomic(commit=done and not self._aborted)
 
