@@ -13,12 +13,99 @@ reports by the engine's finding IDs (`F-n` for report v1.0, `v2-C-n` for report 
 
 | Report | Date | Auditor | Agent / version |
 |---|---|---|---|
-| **v6.0** (below, first) | 2026-12-19 | Claude (Anthropic) | Claude Code — Claude Sonnet 5.5 (`claude-sonnet-5-5`) |
+| **v7.0** (below, first) | 2026-12-26 | OpenAI | GPT-6 (ChatGPT) |
+| v6.0 | 2026-12-19 | Claude (Anthropic) | Claude Code — Claude Sonnet 5.5 (`claude-sonnet-5-5`) |
 | v5 | — | not archived here | cited by `CHANGELOG.md` and the tests as findings `v5-2`, `v5-4`; if archived, it belongs between v6.0 and v4.0 |
 | v4.0 | 2026-12-15 | Google | Gemini 4 Hydrogen |
 | v3.0 | 2026-12-12 | OpenAI | GPT-6 (ChatGPT) |
 | v2.0 | 2026-12-12 | Claude (Anthropic) | Claude Sonnet 5.5 |
 | v1.0 | 2026-12-12 | Vibe Code (Mistral AI) | zai-glm-5-3-flash-vibe-free |
+
+---
+
+## Report v7.0 — 2026-12-26
+
+| Field | Value |
+|---|---|
+| **Report version** | 7.0 — follow-up security and robustness audit |
+| **Date** | 2026-12-26 |
+| **Auditor** | OpenAI — ChatGPT |
+| **Agent / model version** | GPT-6 |
+| **Repository** | https://github.com/bibi21000/CofferFile |
+| **Base revision** | `main` at the time the audit branch was created |
+| **Package version** | `cofferfile` 2.0.2 |
+| **Scope** | The shared engine in `cofferfile/__init__.py`; `formats.py`, `kdf.py`, `errors.py`, `zstd.py`, `decorator.py`; public API construction, chunk framing and verification, KDF parameter handling, buffered I/O, append verification, atomic file replacement, extraction safeguards; `pyproject.toml`, `README.md`, `SECURITY.md`, `FORMAT.md`, `CHANGELOG.md`; existing boundary-test structure and prior audit claims. |
+| **Method** | Source review of the engine and supporting modules; tracing of the public constructor into the cryptor and of the atomic writer through flush, fsync, close and rename; comparison with the documented security contract; regression-test design for the two reproduced control-flow defects. |
+| **Execution status** | The new tests were committed to the audit branch but were **not executed in this audit environment**. CI results must be checked on the pull request before treating them as passing. No claim of a clean full-suite run is made here. |
+| **Code changes** | Two low-severity defects were fixed on the audit branch: strict validation of `allow_legacy`, and refusal to publish an atomic temporary file when closing the underlying file object fails. Two regression tests were added to `tests/test_gpt6_boundaries.py`. No cipher algorithm, key derivation profile, or on-disk format was changed. |
+
+### 1. Executive summary
+
+**Verdict: no critical or high-severity issue was identified in the reviewed scope. Two low-severity robustness/security-control defects were found and fixed on the audit branch.** Both concern failure-safe API behaviour rather than a break of the underlying cryptographic primitives.
+
+| Severity | Count | Findings |
+|---|---:|---|
+| Critical | 0 | — |
+| High | 0 | — |
+| Medium | 0 | — |
+| Low | 2 (fixed on audit branch) | **v7-C-1** — non-boolean `allow_legacy` values could silently leave legacy reading enabled; **v7-C-2** — an atomic write could replace the destination even when closing its temporary file raised an error |
+| Informational | 0 | — |
+
+The audit did not identify a demonstrated way, in the reviewed code, to forge authenticated plaintext or bypass the chunk sequence checks in format 1. This is a source-review conclusion, not a substitute for the full adversarial test suite, dependency review, or independent cryptographic review.
+
+### 2. Detailed findings
+
+#### v7-C-1 — Low — FIXED — Non-boolean `allow_legacy` values can silently enable legacy reads
+
+* **Where:** `EncryptFile.__init__` and `Cryptor.__init__` in `cofferfile/__init__.py`.
+* **Root cause:** the public constructor only forwarded `allow_legacy=False` when `if not allow_legacy` was true. A string such as `"false"` is truthy in Python, so it was not forwarded at all. The cryptor constructor then applied `bool(allow_legacy)`, accepting arbitrary truthy values. The caller could therefore believe legacy input had been disabled while the effective setting remained enabled.
+* **Impact:** legacy format 0 does not authenticate chunk order, removal, duplication or truncation in the same way as format 1. A configuration mistake at this security-sensitive switch could therefore leave an application accepting legacy files when it intended to reject them. This is not a cryptographic break; it is unsafe coercion of a security policy parameter.
+* **Reproduction:** open a valid encrypted stream through any cipher wrapper with `allow_legacy="false"`. Before the fix, the string is truthy and the public constructor does not pass a false value to the cryptor. Direct construction of `Cryptor(allow_legacy="false")` also coerced the value to `True`.
+* **Fix:** both public construction and direct `Cryptor` construction now require an actual `bool`, raising `TypeError` for strings, integers, `None` and other values. The value is stored unchanged; no implicit truthiness conversion remains.
+* **Regression test:** `test_allow_legacy_rejects_non_boolean_values` in `tests/test_gpt6_boundaries.py`, exercised through the cipher fixture so each installed wrapper uses the shared engine.
+
+#### v7-C-2 — Low — FIXED — Atomic replacement could commit after an underlying close error
+
+* **Where:** `EncryptFile.close()` and `_finish_atomic()` in `cofferfile/__init__.py`.
+* **Root cause:** the close path set its `done` flag after flushing and (for atomic output) fsyncing the temporary file, but before calling `myfileobj.close()`. The `finally` block then called `_finish_atomic(commit=done ...)`. If the underlying close raised an `OSError`, the temporary file was nevertheless renamed over the existing destination.
+* **Impact:** this contradicted the documented atomic-write contract: the previous destination must remain untouched when closing the new file fails. A close error can signal a lower-level I/O failure; publishing the replacement despite that error risks replacing a known-good file with an output whose final close did not complete successfully. The issue affects the atomic-write failure guarantee, not ciphertext authentication.
+* **Reproduction:** inject a file object whose `close()` closes its wrapped descriptor and then raises `OSError`. Write through `atomic=True` over an existing destination. Before the fix, the pre-close `done=True` allowed the rename to proceed from the `finally` block.
+* **Fix:** if closing the underlying file object raises, `done` is reset to `False` before the exception is propagated. The temporary file is discarded by `_finish_atomic(commit=False)`; the original destination is not replaced.
+* **Regression test:** `test_atomic_write_does_not_replace_destination_if_close_fails` in `tests/test_gpt6_boundaries.py`. It injects the close failure and asserts that the old destination bytes remain and no temporary file is left behind.
+
+### 3. Existing protections checked during this review
+
+The following controls were present in the reviewed source. This is a source-level check, not a claim that every historical regression test was rerun:
+
+* Chunk headers are bounded by `max_chunk_size`; reserved header words are rejected before decryption and during append-tail verification.
+* Format 1 carries an authenticated stream identifier, counter and final marker; the reader checks the sequence and refuses incomplete streams.
+* The KDF profile registry rejects boolean profile numbers; frozen profiles remain separate from caller overrides.
+* Permission values reject booleans and values outside `0..0o777`; atomic temporary files use exclusive creation and no-follow flags where available.
+* The writer loops on short writes and raises when a sink accepts no progress.
+* Tar extraction uses the standard-library data filter where available and refuses unsafe extraction when no filter exists; the code warns for Python patch releases known to have vulnerable extraction filters.
+* The reader enforces a maximum encrypted chunk size before buffering the announced payload.
+
+### 4. Boundaries and limitations
+
+The format deliberately does not authenticate all metadata. In particular, legacy suite-0 files have weaker guarantees, whole streams can be replayed or reordered at stream boundaries, and file identity must be bound by the application when required. These are documented format limitations, not new findings in this report.
+
+The published cipher-package compatibility issue recorded as **v6-C-1** (the PyPI TinkFile release writing suite 0 at the time of that report) was not re-audited against current PyPI artifacts in this follow-up. It remains a separate release/distribution concern and should not be considered resolved by this report.
+
+### 5. Tests and verification
+
+Added:
+
+* `test_allow_legacy_rejects_non_boolean_values`
+* `test_atomic_write_does_not_replace_destination_if_close_fails`
+
+**Execution:** not run locally during this audit. The pull request's CI must run the full project suite, including the existing cipher-parametrized boundary tests. Record the actual Python versions, passed/failed/skipped counts and static-analysis results here only after CI has reported them; do not infer success from the presence of the tests.
+
+### 6. Recommendations
+
+1. Keep the two new regression tests as permanent tests of the security policy and atomic-write contract.
+2. Ensure the CI workflow executes `tests/test_gpt6_boundaries.py` on all supported Python versions and all available cipher backends.
+3. Keep the release-artifact check for the four separately published cipher packages: testing the engine against wrappers installed from source does not prove that the versions users install from PyPI have the same suite behaviour.
+4. Continue treating AI-generated audit reports as engineering evidence and regression guidance, not as independent certification or a formal cryptographic evaluation.
 
 ---
 
