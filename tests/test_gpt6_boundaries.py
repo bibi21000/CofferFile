@@ -2,7 +2,7 @@
 import os
 import struct
 import pytest
-from cofferfile import MAX_CHUNK_SIZE
+from cofferfile import MAX_CHUNK_SIZE, Cryptor
 
 def test_rejects_chunk_length_one_byte_over_limit_before_payload_read(cipher):
     # The untrusted length is the first word of the 32-byte chunk header.
@@ -18,6 +18,8 @@ def test_allow_legacy_rejects_non_boolean_values(cipher):
     blob = cipher.encrypt(b"legacy policy boundary")
     with pytest.raises(TypeError, match="allow_legacy"):
         cipher.decrypt(blob, allow_legacy="false")
+    with pytest.raises(TypeError, match="allow_legacy"):
+        Cryptor(allow_legacy="false")
 
 
 def test_atomic_write_does_not_replace_destination_if_close_fails(tmp_path, cipher, monkeypatch):
