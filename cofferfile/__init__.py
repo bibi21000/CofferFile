@@ -1105,6 +1105,8 @@ class EncryptFile(BaseStream):
             raise TypeError(f"Invalid cryptor: {cryptor!r} "
                 "(must be the registered name of a cryptor, as a str)")
         _check_permissions(permissions)
+        if not isinstance(allow_legacy, bool):
+            raise TypeError(f"Invalid allow_legacy: {allow_legacy!r} (must be a bool)")
         # Keep the object safe for close() / __del__ if the constructor fails
         self.fileobj = None
         self._aborted = False
