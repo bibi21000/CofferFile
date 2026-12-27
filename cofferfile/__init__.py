@@ -13,7 +13,6 @@ import io
 import logging
 import os
 import secrets
-import shutil
 import stat
 import struct
 import sys
@@ -160,6 +159,10 @@ def _make_safe_extraction_mixin(safe_filter):
                 return parent.extractall(*args, **kwargs)  # nosec B202
         return SafeExtractionMixin
 
+    def check_bool(unsafe):
+        if not isinstance(unsafe, bool):
+            raise TypeError(f"unsafe must be True or False, not {unsafe!r}")
+
     def refuse(unsafe):
         if not unsafe:
             raise UnsafeExtractionError(
@@ -171,11 +174,13 @@ def _make_safe_extraction_mixin(safe_filter):
         __doc__ = _make_safe_extraction_mixin.__doc__
 
         def extract(self, member, path="", set_attrs=True, *, numeric_owner=False, unsafe=False):
+            check_bool(unsafe)
             refuse(unsafe or getattr(self, '_extracting_unsafe', False))
             _warn_unpatched_tarfile()
             return super().extract(member, path, set_attrs, numeric_owner=numeric_owner)
 
         def extractall(self, path=".", members=None, *, numeric_owner=False, unsafe=False):
+            check_bool(unsafe)
             refuse(unsafe)
             self._extracting_unsafe = True  # extractall() calls extract()
             try:
@@ -274,6 +279,7 @@ class DecryptReader(io.BufferedIOBase):
         self.buffer_size = buffer_size
         self._eof = False
         self._pos = 0  # Current offset in decrypted stream
+        self.blocked = False  # the last read() got None from a non-blocking source
 
         # Set to size of decrypted stream once it is known, for SEEK_END
         self._size = -1
@@ -310,6 +316,8 @@ class DecryptReader(io.BufferedIOBase):
         # ~ print(type(b))
         with memoryview(b) as view, view.cast("B") as byte_view:
             data = self.read(len(byte_view))
+            if data is None:
+                return None
             # ~ if self._old_data == data:
                 # ~ log.warning('duplicate')
             # ~ self._old_data = data
@@ -320,7 +328,8 @@ class DecryptReader(io.BufferedIOBase):
         return len(data)
 
     def read(self, size=-1):
-        """Read"""
+        """Read. ``None``: no data *yet* from a non-blocking source."""
+        self.blocked = False
         if size < 0:
             return self.readall()
         if not size or self._eof:
@@ -344,6 +353,9 @@ class DecryptReader(io.BufferedIOBase):
                 # stream (a new one would forget which chunk is expected).
                 rawblock = (self._decryptor.unused_data or
                     self._fp.read(self.buffer_size))
+                if rawblock is None:
+                    self.blocked = True
+                    return None
                 if not rawblock:
                     break
                 try:
@@ -357,6 +369,9 @@ class DecryptReader(io.BufferedIOBase):
                 # ~ log.debug('here %s'%size)
                 if self._decryptor.needs_input:
                     rawblock = self._fp.read(self.buffer_size)
+                    if rawblock is None:
+                        self.blocked = True
+                        return None
                     if not rawblock:
                         raise TruncatedError("Encrypted file ended in the middle of a chunk")
                 else:
@@ -387,12 +402,21 @@ class DecryptReader(io.BufferedIOBase):
         while data := self.read(sys.maxsize):
             chunks.append(data)
 
+        if self.blocked and not chunks:
+            return None
         return b"".join(chunks)
+
+    def _raise_if_blocked(self):
+        """For the calls which have no way to say "not yet": they must not take
+        it for the end of the file."""
+        if self.blocked:
+            raise BlockingIOError(errno.EAGAIN, "No data available yet on a non-blocking source")
 
     # Rewind the file to the beginning of the data stream.
     def rewind(self):
         """Rewind"""
         self._fp.seek(0)
+        self.blocked = False
         self._eof = False
         self._pos = 0
         self._decryptor = self._decrypt_factory(**self._decrypt_args)
@@ -413,6 +437,7 @@ class DecryptReader(io.BufferedIOBase):
             if self._size < 0:
                 while self.read(SEEK_BLOCK_SIZE):
                     pass
+                self._raise_if_blocked()
             offset = self._size + offset
         else:
             raise ValueError(f"Invalid value for whence: {whence}")
@@ -426,6 +451,7 @@ class DecryptReader(io.BufferedIOBase):
         # Read and discard data until we reach the desired position.
         while offset > 0:
             data = self.read(min(SEEK_BLOCK_SIZE, offset))
+            self._raise_if_blocked()
             if not data:
                 break
             offset -= len(data)
@@ -620,6 +646,8 @@ class Cryptor:
         checked. ``None`` means "take the value of the profile". ``allow_weak=True``
         accepts anything the backend accepts (tests, benchmarks).
         """
+        if not isinstance(allow_weak, bool):
+            raise TypeError(f"allow_weak must be True or False, not {allow_weak!r}")
         if allow_weak:
             return
         floors = cls.kdf_floors()
@@ -1212,7 +1240,7 @@ class EncryptFile(BaseStream):
         try:
             if self.mode == READ:
                 raw = DecryptReader(fileobj,
-                    cryptor_cls, trailing_error=OSError, **cryptor_args)
+                    cryptor_cls, **cryptor_args)
                 self._buffer = io.BufferedReader(raw)
             else:
                 self._buffer = io.BufferedWriter(_WriteBufferStream(self),
@@ -1357,7 +1385,17 @@ class EncryptFile(BaseStream):
         Returns b'' if the file is already at EOF.
         """
         self._check_can_read()
-        return self._buffer.read(size)
+        return self._from_source(self._buffer.read, size)
+
+    def _from_source(self, method, size):
+        """Call a method of the buffered reader. It returns nothing both at the end
+        of the file and when a non-blocking source has no data yet: tell them apart."""
+        raw = self._buffer.raw
+        raw.blocked = False
+        data = method(size)
+        if not data and size != 0:
+            raw._raise_if_blocked()
+        return data
 
     def read1(self, size=-1):
         """Read up to size uncompressed bytes, while trying to avoid
@@ -1369,7 +1407,7 @@ class EncryptFile(BaseStream):
         self._check_can_read()
         if size < 0:
             size = io.DEFAULT_BUFFER_SIZE
-        return self._buffer.read1(size)
+        return self._from_source(self._buffer.read1, size)
 
     def peek(self, n):
         """Return buffered data without advancing the file position.
@@ -1378,7 +1416,7 @@ class EncryptFile(BaseStream):
         The exact number of bytes returned is unspecified.
         """
         self._check_can_read()
-        return self._buffer.peek(n)
+        return self._from_source(self._buffer.peek, n)
 
     @property
     def closed(self):
@@ -1431,7 +1469,7 @@ class EncryptFile(BaseStream):
             self.fileobj = None
             myfileobj = self.myfileobj
             try:
-                if myfileobj:
+                if myfileobj is not None:
                     self.myfileobj = None
                     try:
                         myfileobj.close()
@@ -1507,7 +1545,7 @@ class EncryptFile(BaseStream):
         self._buffer.seek(0)
         total = 0
         while True:
-            data = self._buffer.read(1024 * 1024)
+            data = self._from_source(self._buffer.read, 1024 * 1024)
             if not data:
                 break
             total += len(data)
@@ -1596,11 +1634,25 @@ class EncryptFile(BaseStream):
             raise
         if permissions is None:
             try:
-                shutil.copymode(dest, tmp)  # keep the permissions of the replaced file
+                self._copy_permissions(dest, tmp, fd)
             except OSError:
                 pass  # new file: stays private (0600)
         self._atomic_tmp, self._atomic_dest = tmp, dest
         return fileobj
+
+    @staticmethod
+    def _copy_permissions(dest, tmp, fd):
+        """Give ``tmp`` the permission bits of the regular file it replaces. A link
+        is not followed (its target is not replaced) and the set-id and sticky bits
+        are not copied."""
+        replaced = os.lstat(dest)
+        if not stat.S_ISREG(replaced.st_mode):
+            return
+        mode = stat.S_IMODE(replaced.st_mode) & 0o777
+        if hasattr(os, 'fchmod'):
+            os.fchmod(fd, mode)     # the descriptor: the path can not be swapped
+        else:
+            os.chmod(tmp, mode)     # Windows before python 3.13
 
     def _finish_atomic(self, commit):
         """Replace the destination by the temporary file, or discard it."""
@@ -1733,7 +1785,7 @@ class EncryptFile(BaseStream):
         case the line may be incomplete). Returns b'' if already at EOF.
         """
         self._check_not_closed()
-        return self._buffer.readline(size)
+        return self._from_source(self._buffer.readline, size)
 
 
 class FormatInfo(NamedTuple):
@@ -1815,6 +1867,7 @@ def read_format_info(file, max_chunk_size=MAX_CHUNK_SIZE):
             size, format_version, suite = META_STRUCT.unpack(head)[:3]
             if size > max_chunk_size:
                 raise ValueError(f"Encrypted chunk too large ({size} bytes): not a coffer file?")
+            _check_reserved(head)
             if seekable:
                 if fp.tell() + size > end:
                     raise TruncatedError("File ends inside a chunk")

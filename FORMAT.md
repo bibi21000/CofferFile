@@ -25,7 +25,7 @@ Three things are versioned, independently (see [UPGRADING.md](UPGRADING.md)):
 |---------|----------------------|----------------------|-------|
 | before 1.0.0 | 0 | 0 | format 0, suite 0 |
 | 1.0.x | 1 | 0 | formats 0 and 1, suite 0 |
-| **2.0.0 - 2.0.2** | 1 | **1** | everything above, and suite 1 |
+| **2.0.0 - 2.1.0** | 1 | **1** | everything above, and suite 1 |
 
 2.0.1 and 2.0.2 change nothing in the bytes: they read and write exactly what 2.0.0 does.
 The cipher suite a file gets depends on the **cipher package** too: `aesfile`, `fernetfile`

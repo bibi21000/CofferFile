@@ -294,15 +294,18 @@ class _FalsyBytesIO(io.BytesIO):
     def __bool__(self):
         return False
 
+    def close(self):
+        self.was_closed = True      # keep the content readable for the test
+
 
 def test_close_with_a_file_object_which_is_false_still_writes_everything():
-    """``close()`` tests ``if myfileobj:``: a falsy file object takes the other
-    branch. The data and the end-of-stream marker must be written anyway."""
+    """A falsy file object is closed like any other (audit v8-C-10), and the data
+    and the end-of-stream marker are written."""
     buf = _FalsyBytesIO()
     f = IdentityFile(fileobj=buf, mode="wb")
     f.write(b"payload")
     f.close()
-    assert f.closed
+    assert f.closed and buf.was_closed
     buf.seek(0)
     with IdentityFile(fileobj=buf, mode="rb") as r:
         assert r.read() == b"payload"

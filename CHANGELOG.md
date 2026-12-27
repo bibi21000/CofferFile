@@ -8,9 +8,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 ## [Unreleased]
 
 
-## [2.0.3] - 2026/12/27
+## [2.1.0] - 2026/12/27
 
-No change of the file format, of the cipher suites or of the key derivation profiles.
+No change of the file format, of the cipher suites or of the key derivation profiles. A minor version and
+not a patch: some behaviours change, see **Changed** and [UPGRADING.md](UPGRADING.md#upgrading-from-202-to-210).
 
 ### Fixed
 
@@ -26,6 +27,14 @@ No change of the file format, of the cipher suites or of the key derivation prof
   with `atomic=True` the destination was replaced by an empty file.
 - **`UnpatchedTarfileWarning` covers the 2026 `tarfile` bypasses** (audit v8-C-4): it is now emitted before
   Python 3.10.22, 3.11.17, 3.12.15, 3.13.16 and 3.14.9, and on **every Python 3.9**, which has no upstream fix.
+- **An `OSError` raised by a cipher no longer ends a read silently** (audit v8-C-5).
+- **A non-blocking source with no data yet is no longer taken for the end of the file** (audit v8-C-6): reads
+  return what they have, or raise `BlockingIOError`; `verify()` and `seek()` raise it too.
+- **`allow_weak=` and `unsafe=` must be `True` or `False`** (audit v8-C-7): `TypeError` otherwise.
+- **`atomic=True` over a symbolic link no longer copies the mode of its target**, and set-id and sticky bits
+  of a replaced file are no longer copied (audit v8-C-8).
+- **A file object which is false** (`__len__() == 0`, `__bool__()`) **is closed like any other** (audit v8-C-10).
+- **`read_format_info()` refuses non-zero reserved words**, as the reader does (audit v8-C-12).
 - **A writer which is never closed is no longer sealed** by the garbage collector (audit v8-C-3): it is
   aborted and a `ResourceWarning` is emitted.
 
@@ -50,9 +59,6 @@ No change of the file format, of the cipher suites or of the key derivation prof
 
 - With `aesfile` 2.0.0 and the released versions of `fernetfile`, `naclfile` and `tinkfile`, a bad zstd or tar option can still
   empty an existing file (v8-C-2): the fix belongs to those packages. The `zstd` layer of `tinkfile` 1.0.1 still seals partial data.
-- An `OSError` of a cipher backend, or a non-blocking source, can end a read early without error (v8-C-5, -6).
-- `allow_weak=` and `unsafe=` accept truthy strings (v8-C-7); an atomic write over a symbolic link copies
-  the mode of its target (v8-C-8).
 
 ## [2.0.2] - 2026/12/19
 

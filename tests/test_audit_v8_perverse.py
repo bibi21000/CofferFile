@@ -10,10 +10,7 @@ which are forgotten, and arguments which are wrong in ways that still look plaus
 Only the engine is exercised, with the identity cipher of the base :class:`Cryptor`: what
 is tested is the framing, the reader and the writer. No crypto backend is needed.
 
-v8-C-1 to -4 were fixed after the audit: their tests are regression tests.
-
-A test marked ``xfail(strict=True)`` is an **open finding**. It fails the day the defect
-is fixed: remove the marker then, and update AUDITS.md.
+The findings with a test here were all fixed after the audit: these are regression tests.
 """
 import errno
 import gc
@@ -75,10 +72,6 @@ def chunks_of(blob):
         pos = end
     assert pos == len(blob)
     return found
-
-
-def open_finding(reason):
-    return pytest.mark.xfail(strict=True, raises=AssertionError, reason=reason)
 
 
 # --------------------------------------------------------------------------------------
@@ -495,18 +488,39 @@ class Script(io.RawIOBase):
         return self.parts.pop(0) if self.parts else b""
 
 
-@open_finding("v8-C-6: None from a non-blocking source is taken for the end of the file")
 def test_a_source_with_no_data_yet_is_not_the_end_of_the_file():
+    """A short read is legitimate (io contract): the end of file is not."""
     first, second = encrypt(b"first;"), encrypt(b"second;")
-    with reader(Script(first, None, second)) as f:
-        try:
-            got = f.read()
-        except BlockingIOError:
-            return                      # what read_format_info() does
+    got = bytearray()
+    with reader(Script(first, None, None, second)) as f:
+        for _ in range(10):
+            try:
+                part = f.read()
+            except BlockingIOError:
+                continue
+            if not part:
+                break
+            got += part
     assert got == b"first;second;"
 
 
-@open_finding("v8-C-5: trailing_error=OSError swallows an error of the cipher backend")
+@pytest.mark.parametrize("call", ["verify", "seek_end", "seek_forward"])
+def test_no_data_yet_is_never_a_successful_verify_or_seek(call):
+    first, second = encrypt(b"first;"), encrypt(b"second;")
+
+    class Seekable(Script):
+        def seekable(self):
+            return True
+
+        def seek(self, offset, whence=0):
+            return 0
+
+    # None twice: after a single one the call just gets the rest at its next read
+    with reader(Seekable(first, None, None, second)) as f, pytest.raises(BlockingIOError):
+        {"verify": f.verify, "seek_end": lambda: f.seek(0, io.SEEK_END),
+         "seek_forward": lambda: f.seek(12)}[call]()
+
+
 def test_an_os_error_of_the_cipher_is_never_swallowed(monkeypatch):
     class Remote(Cryptor):
         calls = 0
@@ -531,14 +545,12 @@ def test_an_os_error_of_the_cipher_is_never_swallowed(monkeypatch):
 # 7. Arguments and files which look reasonable
 # --------------------------------------------------------------------------------------
 
-@pytest.mark.xfail(strict=True, reason="v8-C-7: allow_weak is tested for truthiness")
 @pytest.mark.parametrize("value", ["false", "0", "no", 1.0])
 def test_allow_weak_must_be_a_real_boolean(value):
     with pytest.raises((TypeError, ValueError)):
         Cryptor.derive("password", N=2, allow_weak=value)
 
 
-@open_finding("v8-C-7: unsafe='no' allows the extraction without a filter")
 def test_unsafe_must_be_a_real_boolean():
     class NoFilter(cofferfile._make_safe_extraction_mixin(None), tarfile.TarFile):
         pass
@@ -561,7 +573,6 @@ def test_a_python_with_known_tarfile_bypasses_is_not_called_patched(version):
     assert cofferfile._tarfile_filters_are_patched(version) is False
 
 
-@open_finding("v8-C-8: the mode of the link target is copied to the file replacing the link")
 @pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
 def test_replacing_a_symbolic_link_does_not_borrow_the_mode_of_its_target(tmp_path):
     victim, link = tmp_path / "public", tmp_path / "vault"
@@ -574,7 +585,6 @@ def test_replacing_a_symbolic_link_does_not_borrow_the_mode_of_its_target(tmp_pa
     assert stat.S_IMODE(link.stat().st_mode) == 0o600
 
 
-@open_finding("v8-C-10: 'if myfileobj:' skips the close() of a falsy file object")
 def test_a_file_object_of_length_zero_is_closed_like_any_other():
     class Sized(io.BytesIO):
         def __len__(self):
@@ -586,7 +596,6 @@ def test_a_file_object_of_length_zero_is_closed_like_any_other():
     assert target.closed
 
 
-@open_finding("v8-C-12: read_format_info() does not check the reserved words")
 @pytest.mark.parametrize("word", range(3, 8))
 def test_read_format_info_agrees_with_the_reader_on_reserved_words(word):
     blob = bytearray(encrypt(b"abc"))
@@ -598,3 +607,44 @@ def test_read_format_info_agrees_with_the_reader_on_reserved_words(word):
     except UnsupportedVersionError:
         return
     raise AssertionError("accepted by read_format_info(), refused by the reader")
+
+
+# --------------------------------------------------------------------------------------
+# 8. The corners of the fixes of v8-C-6, -7 and -8
+# --------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("cut", [1, META_SIZE - 1, META_SIZE + 1, None])
+@pytest.mark.parametrize("call", ["read", "read1", "readline"])
+def test_reading_resumes_after_a_source_had_no_data_yet(cut, call):
+    """Nothing is lost nor repeated: the None falls in a header, a payload, or
+    between two streams (``cut=None``)."""
+    first, second = encrypt(b"first;"), encrypt(b"second;")
+    blob = first + second
+    cut = len(first) if cut is None else cut
+    got, waits = bytearray(), 0
+    with reader(Script(blob[:cut], None, None, blob[cut:])) as f:
+        while True:
+            try:
+                part = getattr(f, call)(100)
+            except BlockingIOError:
+                waits += 1
+                assert waits < 10
+                continue
+            if part is None:
+                continue
+            if not part:
+                break
+            got += part
+    assert got == b"first;second;"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
+@pytest.mark.parametrize("before, after", [(0o640, 0o640), (0o4755, 0o755),
+                                           (0o2770, 0o770), (0o1666, 0o666)])
+def test_only_the_permission_bits_of_a_replaced_file_are_kept(tmp_path, before, after):
+    target = tmp_path / "vault"
+    target.write_bytes(b"")
+    target.chmod(before)
+    with writer(target, atomic=True) as f:
+        f.write(b"secret")
+    assert stat.S_IMODE(target.stat().st_mode) == after

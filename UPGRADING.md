@@ -19,7 +19,7 @@ Three independent things are versioned:
 |---------|--------------------------------------|-------|
 | before 1.0.0 | 0 / 0 | 0 / 0 |
 | 1.0.x   | 1 / 0 | chunk formats 0 and 1, suite 0 |
-| **2.0.0 - 2.0.3** | 1 / **1** | everything above, and suite 1 |
+| **2.0.0 - 2.1.0** | 1 / **1** | everything above, and suite 1 |
 
 The bytes are described in [FORMAT.md](FORMAT.md).
 
@@ -31,12 +31,12 @@ The bytes are described in [FORMAT.md](FORMAT.md).
 
 | you use | read |
 |---------|------|
-| **2.0.2** | [Upgrading from 2.0.2 to 2.0.3](#upgrading-from-202-to-203) |
-| **2.0.0 or 2.0.1** | [Upgrading from 2.0.0 or 2.0.1 to 2.0.2](#upgrading-from-200-or-201-to-202), then the 2.0.3 section |
+| **2.0.2** | [Upgrading from 2.0.2 to 2.1.0](#upgrading-from-202-to-210) |
+| **2.0.0 or 2.0.1** | [Upgrading from 2.0.0 or 2.0.1 to 2.0.2](#upgrading-from-200-or-201-to-202), then the 2.1.0 section |
 | **1.0.x** (`cofferfile`, `fernetfile`, `naclfile`, `tinkfile` 1.0.x or `aesfile` 1.0.0) | [Upgrading from 1.0.x to 2.0](#upgrading-from-10x-to-20) |
 | a release **before 1.0** (files without format versions) | [Upgrading from a release before 1.0](#upgrading-from-a-release-before-10), then the 1.0.x section above it: 2.0 is where you end up |
 
-### Upgrading from 2.0.2 to 2.0.3
+### Upgrading from 2.0.2 to 2.1.0
 
 Nothing to migrate: files and keys are unchanged. What may show:
 
@@ -48,13 +48,20 @@ Nothing to migrate: files and keys are unchanged. What may show:
   3.13.16 and 3.14.9, and on every 3.9. If your tests turn warnings into errors, extracting a tar archive
   there now fails. Upgrade Python; for archives which are yours only, or if your distribution backported the
   fixes, silence it with `warnings.simplefilter("ignore", UnpatchedTarfileWarning)`.
+- `allow_weak=` and `unsafe=` accept only `True` or `False` (`None`, `0` and `1` raise `TypeError`).
+- With `atomic=True`, a replaced file keeps its `0o777` permission bits only; replacing a symbolic link gives
+  a `0600` file. Pass `permissions=` for another mode.
+- A file object you passed which is false (empty `__len__()`) is now closed with the coffer file, as others are.
+- On a non-blocking source, expect short reads and `BlockingIOError`, never a premature end of file. After
+  `readline()`, a line without its newline may only be incomplete; `readlines()` loses the lines already
+  read if it raises: use `read()` there.
 - **Close your writers.** A writer dropped without `close()` was closed (and sealed) by the garbage
   collector; it is now aborted, with a `ResourceWarning`: the file is truncated, or with `atomic=True`
   not written at all. Run your tests with `python -W error::ResourceWarning` or `-X dev` to find them.
 - After a failed `write()` or `flush()`, later writes and `close()` raise `OSError`. Call `abort()`
   first if you want to close silently.
 
-Read the known issues of 2.0.3 in [SECURITY.md](SECURITY.md#known-issues-of-the-writer) and check the Python
+Read the known issues of 2.1.0 in [SECURITY.md](SECURITY.md#known-issues-of-the-writer) and check the Python
 version you use to [extract tar archives](SECURITY.md#what-is-protected-and-what-is-not).
 
 ### Upgrading from 2.0.0 or 2.0.1 to 2.0.2

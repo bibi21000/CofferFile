@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | ------- | --------- |
-| 2.0.x   | yes: security fixes are released as 2.0.y |
-| < 2.0   | **no**: upgrade. The files written by 1.0.x stay readable (see [UPGRADING.md](UPGRADING.md)) |
+| 2.1.x   | yes: security fixes are released as 2.1.y |
+| < 2.1   | **no**: upgrade. The files written by 1.0.x and 2.0.x stay readable (see [UPGRADING.md](UPGRADING.md)) |
 
 ## Reporting a vulnerability
 
@@ -76,13 +76,13 @@ Things to do on your side:
 
 ## Failed and forgotten writers
 
-Since 2.0.3, a writer whose `write()` or `flush()` failed is never sealed nor committed:
+Since 2.1.0, a writer whose `write()` or `flush()` failed is never sealed nor committed:
 `close()` raises `OSError`. A writer which is not closed is aborted by the garbage collector
 (`ResourceWarning`). Use a `with` block.
 
 ## Known issues of the writer
 
-Open in 2.0.3 (audit v8.0, see [AUDITS.md](AUDITS.md)). Until they are fixed:
+Open in 2.1.0 (audit v8.0, see [AUDITS.md](AUDITS.md)). Until they are fixed:
 
 * **zstd and tar options of the cipher packages:** with the releases `aesfile` 2.0.0 and the current ones of `fernetfile`,
   `naclfile` and `tinkfile`, check them before opening: a bad value can empty an existing file,
@@ -91,9 +91,6 @@ Open in 2.0.3 (audit v8.0, see [AUDITS.md](AUDITS.md)). Until they are fixed:
 * **Append mode:** the removal of the last appended streams is not detectable; if an append is
   aborted the file ends in `TruncatedError` and further appends are refused; nothing prevents two
   processes from appending at the same time.
-* **Reading:** a non-blocking source which returns `None`, or a custom cipher raising `OSError`,
-  can end a read early without error (v8-C-5, v8-C-6).
-* `allow_weak=` and `unsafe=` must be given real booleans (v8-C-7).
 
 ## Atomic writes (`atomic=True`)
 
@@ -112,8 +109,8 @@ write:
   the old one keep the old content.
 * **A symbolic link is replaced** by a regular file, and its target is left
   untouched (a plain write goes through the link). To write the target, pass
-  `os.path.realpath(path)`. The new file takes the permission bits of the **target**
-  of the link (v8-C-8). `nofollow=True` refuses a link when the file is opened; a
+  `os.path.realpath(path)`. The new file does not take the mode of that target: it is `0600`,
+  or `permissions=`. `nofollow=True` refuses a link when the file is opened; a
   name which becomes a link after that is replaced, never followed: nothing is
   written through it.
 * **The owner and the group become those of the process.** The permission bits of the
