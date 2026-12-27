@@ -11,11 +11,11 @@ Only the step running pytest.
 
 | Project    |     3.9 |    3.10 |    3.11 |    3.12 |    3.13 |    3.14 |
 |:-----------|--------:|--------:|--------:|--------:|--------:|--------:|
-| CofferFile |  1m 57s |  2m 04s |  1m 56s |  2m 31s |  2m 15s |  1m 32s |
+| CofferFile |  2m 10s |  2m 04s |  2m 01s |  2m 24s |  2m 17s |  1m 34s |
 | FernetFile |   43.4s |   42.4s |   40.6s |   52.6s |   51.2s |   35.1s |
-| TinkFile   |   27.0s |   28.0s |   26.3s |   32.0s |   29.4s |   25.5s |
-| AesFile    |   34.6s |   37.1s |   33.5s |   47.5s |   44.5s |   31.2s |
-| NaclFile   |   21.1s |   19.9s |   19.1s |   24.5s |   23.1s |   16.6s |
+| TinkFile   |   31.7s |   31.8s |   31.3s |   39.0s |   34.4s |   30.6s |
+| AesFile    |   35.1s |   38.0s |   34.0s |   48.8s |   44.5s |   31.6s |
+| NaclFile   |   23.0s |   23.3s |   20.7s |   27.6s |   27.4s |   17.5s |
 
 ## Whole job
 
@@ -23,8 +23,8 @@ Checkout, installation of the dependencies, pytest and upload to codecov.
 
 | Project    |     3.9 |    3.10 |    3.11 |    3.12 |    3.13 |    3.14 |
 |:-----------|--------:|--------:|--------:|--------:|--------:|--------:|
-| CofferFile |  2m 52s |  2m 50s |  2m 40s |  3m 18s |  2m 59s |  2m 18s |
+| CofferFile |  2m 51s |  2m 46s |  2m 42s |  3m 05s |  3m 01s |  2m 19s |
 | FernetFile |  1m 12s |  1m 10s |  1m 06s |  1m 20s |  1m 19s |  1m 03s |
-| TinkFile   |  1m 04s |  1m 02s |  1m 02s |  1m 05s |  1m 07s |   58.9s |
-| AesFile    |  1m 21s |  1m 16s |  1m 08s |  1m 26s |  1m 17s |  1m 16s |
-| NaclFile   |   54.1s |   50.2s |   45.5s |   56.4s |   58.7s |   44.4s |
+| TinkFile   |  1m 04s |  1m 02s |  1m 04s |  1m 11s |  1m 09s |   58.9s |
+| AesFile    |  1m 22s |  1m 16s |  1m 09s |  1m 26s |  1m 17s |  1m 10s |
+| NaclFile   |   51.5s |   55.7s |   48.1s |   54.5s |   56.4s |   44.4s |
