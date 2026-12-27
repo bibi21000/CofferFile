@@ -48,7 +48,7 @@ No change of the file format, of the cipher suites or of the key derivation prof
 
 ### Known issues (not fixed in this release, see `AUDITS.md` and `SECURITY.md`)
 
-- With the released versions of `fernetfile`, `naclfile` and `tinkfile`, a bad zstd or tar option can still
+- With `aesfile` 2.0.0 and the released versions of `fernetfile`, `naclfile` and `tinkfile`, a bad zstd or tar option can still
   empty an existing file (v8-C-2): the fix belongs to those packages. The `zstd` layer of `tinkfile` 1.0.1 still seals partial data.
 - An `OSError` of a cipher backend, or a non-blocking source, can end a read early without error (v8-C-5, -6).
 - `allow_weak=` and `unsafe=` accept truthy strings (v8-C-7); an atomic write over a symbolic link copies

@@ -359,6 +359,39 @@ def test_the_error_leaving_a_with_block_is_not_replaced_by_the_one_of_close(tmp_
     assert f.closed and target.read_bytes() == b"previous good version"
 
 
+def test_a_subclass_with_its_own_failure_handling_keeps_the_first_error(tmp_path):
+    """``aesfile`` 2.0.1 already had ``_check_write_error``, ``_write_error`` and
+    ``_discard``: the engine must not use, nor call, these names."""
+    class Wrapper(EncryptFile):
+        _write_error = None
+
+        def _check_write_error(self):
+            if self._write_error is not None:
+                raise OSError("the error of the wrapper")
+
+        def _write_raw(self, data):
+            try:
+                return super()._write_raw(data)
+            except BaseException as exc:
+                self._write_error = exc
+                self.abort()
+                raise
+
+    def full(fileobj, data):
+        raise OSError(errno.ENOSPC, "disk full")
+
+    real = cofferfile._write_all
+    cofferfile._write_all = full
+    try:
+        with pytest.raises(OSError, match="disk full"), Wrapper(
+                tmp_path / "vault", "wb", cryptor="plain", chunk_size=4,
+                write_buffer_size=8) as f:
+            f.write(b"x" * 64)
+    finally:
+        cofferfile._write_all = real
+    assert f.closed
+
+
 def test_a_failed_flush_of_the_sink_poisons_the_writer():
     class NoFlush(Keep):
         def flush(self):

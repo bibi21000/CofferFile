@@ -67,6 +67,8 @@ reports by the engine's finding IDs (`F-n` for report v1.0, `v2-C-n` for report 
 #### v8-C-2 — Medium — A constructor which fails late commits an empty file
 * **Status:** fixed after this audit: in the engine (`_open_t` and `_open_cls` validate the text arguments before anything is opened), and in the wrappers by the patches described below, which are **not released**. *(modified 2026-12-27 — Claude (Anthropic), Claude Sonnet 5.6)*
 * **Wrappers, follow-up:** fixed in `fernetfile`, `naclfile` and `tinkfile` by patches against their GitHub `main` (scratch check of the options, then `abort()` before `close()`), delivered apart from this repository: **not released**. Every released version other than `aesfile` 2.0.1 (GitHub) should be assumed affected: check the options before opening. The damage also happened without `atomic=True`, and for a bad `zstd_dict`. *(modified 2026-12-27 — Claude (Anthropic), Claude Sonnet 5.6)*
+* **`aesfile`, verified:** the released 2.0.0 is affected (14 of the 28 constructor tests fail); 2.0.1 on GitHub passes all 28 and needs no patch: it has to be released. *(modified 2026-12-27 — Claude (Anthropic), Claude Sonnet 5.6)*
+* **Regression found and fixed before release:** the first version of the engine fix for v8-C-1 used the names `_check_write_error`, `_write_error` and `_discard`, which `aesfile` 2.0.1 already defines: two of its tests failed (the first error of a `with` block was replaced). The engine names are now `_raise_if_write_failed`, `_failed_write` and `_drop_output`; the `aesfile` 2.0.1 suite passes (497 tests). *(modified 2026-12-27 — Claude (Anthropic), Claude Sonnet 5.6)*
 * **Where:** `_open_t`, `_open_cls`: the `EncryptFile` is opened before `TextIOWrapper` validates `encoding` / `newline`.
 * **What:** the orphaned writer is collected, sealed and committed. `encoding="no-such-codec"` with `atomic=True` leaves an **empty** file in place of the previous one.
 * **Related, in the wrappers:** their zstd and tar classes call `close()` (not `abort()` first) when their own constructor fails. An invalid `level_or_option` empties the destination with `fernetfile.zstd`, `naclfile.zstd`, `tinkfile.zstd` (`main`); an invalid tar argument does the same with `fernetfile.tar` and `tinkfile.tar`.
@@ -129,8 +131,8 @@ reports by the engine's finding IDs (`F-n` for report v1.0, `v2-C-n` for report 
 |---|---|
 | Pre-existing suite, CPython 3.12.3 (without benchmarks and PyCoffer) | 2212 passed, 22 skipped |
 | Suite with the new tests, CPython 3.9.25 / 3.10.20 / 3.11.15 / 3.13.14 / 3.14.6, **without** `test_chain.py` and the bit-flip and every-offset truncation tests | 2237 passed, 22 skipped, 24 xfailed on each |
-| `test_audit_v8_perverse.py` | at the audit: 45 passed, 24 xfailed; after the fixes: 71 passed, 14 xfailed *(modified 2026-12-27 — Claude (Anthropic), Claude Sonnet 5.6)* |
-| Whole suite after the fixes (without benchmarks and PyCoffer), CPython 3.9–3.14 | 2285 passed, 22 skipped, 14 xfailed on each *(modified 2026-12-27 — Claude (Anthropic), Claude Sonnet 5.6)* |
+| `test_audit_v8_perverse.py` | at the audit: 45 passed, 24 xfailed; after the fixes: 72 passed, 14 xfailed *(modified 2026-12-27 — Claude (Anthropic), Claude Sonnet 5.6)* |
+| Whole suite after the fixes (without benchmarks and PyCoffer), CPython 3.9–3.14 | 2286 passed, 22 skipped, 14 xfailed on each *(modified 2026-12-27 — Claude (Anthropic), Claude Sonnet 5.6)* |
 | Validity of the 24 `xfail` | with temporary fixes applied to a throw-away copy, all 24 turn into strict XPASS |
 | Coverage of `cofferfile/` (3.12, before the new tests) | 99 %: every statement run, 2 partial branches. None of the findings above is visible in coverage |
 | `ruff check cofferfile`, `bandit -r cofferfile` | no finding |

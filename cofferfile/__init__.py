@@ -1138,8 +1138,8 @@ class EncryptFile(BaseStream):
         self.fileobj = None
         self._aborted = False
         self._abort_requested = False  # abort() was called: close() stays silent
-        self._write_error = None  # a failed write: the file can not be completed
-        self._discard = False  # closing a failed writer: drop what is buffered
+        self._failed_write = None  # a failed write: the file can not be completed
+        self._drop_output = False  # closing a failed writer: drop what is buffered
         self._atomic_tmp = None
         self._atomic_dest = None
         self.chunk_size = chunk_size
@@ -1303,23 +1303,23 @@ class EncryptFile(BaseStream):
         is called.
         """
         self._check_can_write()
-        self._check_write_error()
+        self._raise_if_write_failed()
         written = self._buffer.write(data)
         self._written += written
         return written
 
-    def _check_write_error(self):
+    def _raise_if_write_failed(self):
         """Raise if a write failed, unless the writer was :meth:`abort` was called: the writer is
         then abandoned, and what is still written to it is dropped."""
-        if self._write_error is not None and not self._abort_requested:
+        if self._failed_write is not None and not self._abort_requested:
             raise OSError(errno.EIO, "A previous write failed: the file is incomplete "
-                "and can not be completed") from self._write_error
+                "and can not be completed") from self._failed_write
 
     def _fail(self, exc):
         """Remember a failed write. The chunk counter may be ahead of what reached
         the output: sealing the file would make it unreadable."""
-        if self._write_error is None:
-            self._write_error = exc
+        if self._failed_write is None:
+            self._failed_write = exc
         self._aborted = True
 
     def _write_raw(self, data):
@@ -1333,10 +1333,10 @@ class EncryptFile(BaseStream):
             length = data.nbytes
             data = data.tobytes()
 
-        if self._discard:
+        if self._drop_output:
             return length
-        self._check_write_error()
-        if self._write_error is not None:
+        self._raise_if_write_failed()
+        if self._failed_write is not None:
             return length  # failed, then aborted: dropped
 
         if length > 0:
@@ -1403,8 +1403,8 @@ class EncryptFile(BaseStream):
                 # Closed behind our back (the garbage collector can finalise it
                 # first): what it held can not be relied on
                 self._aborted = True
-            if self._write_error is not None:
-                self._discard = True
+            if self._failed_write is not None:
+                self._drop_output = True
         done = False
         try:
             if self.mode == WRITE:
@@ -1425,7 +1425,7 @@ class EncryptFile(BaseStream):
         except BaseException as exc:
             if self.mode == WRITE:
                 self._fail(exc)
-                self._discard = True  # nothing more can be written
+                self._drop_output = True  # nothing more can be written
             raise
         finally:
             self.fileobj = None
@@ -1444,7 +1444,7 @@ class EncryptFile(BaseStream):
                 self._finish_atomic(commit=done and not self._aborted)
         # Only reached when closing itself worked: report the earlier failure
         if self.mode == WRITE:
-            self._check_write_error()
+            self._raise_if_write_failed()
 
     def abort(self):
         """Abandon the file being written.
@@ -1636,9 +1636,9 @@ class EncryptFile(BaseStream):
         """Flush buffers to disk."""
         self._check_not_closed()
         if self.mode == WRITE:
-            self._check_write_error()
+            self._raise_if_write_failed()
             self._buffer.flush()
-            if self._write_error is not None:
+            if self._failed_write is not None:
                 return  # failed, then aborted
             try:
                 # Ensure the compressor's buffer is flushed

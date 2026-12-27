@@ -84,7 +84,7 @@ Since 2.0.3, a writer whose `write()` or `flush()` failed is never sealed nor co
 
 Open in 2.0.3 (audit v8.0, see [AUDITS.md](AUDITS.md)). Until they are fixed:
 
-* **zstd and tar options of the cipher packages:** with the current releases of `fernetfile`,
+* **zstd and tar options of the cipher packages:** with the releases `aesfile` 2.0.0 and the current ones of `fernetfile`,
   `naclfile` and `tinkfile`, check them before opening: a bad value can empty an existing file,
   atomic or not (v8-C-2). Upgrade these packages once they have released the fix.
 * **`tinkfile` 1.0.1:** its `zstd` layer seals a file left by an exception (v8-C-3).
