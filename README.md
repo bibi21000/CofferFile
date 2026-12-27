@@ -30,8 +30,11 @@ https://github.com/bibi21000/TinkFile or https://github.com/bibi21000/AesFile fo
   ([UPGRADING.md](https://github.com/bibi21000/CofferFile/blob/main/UPGRADING.md)).
 * Opening a file you do not trust: lower `max_chunk_size`, and do not act on the data before the end
   of the file was read without error.
-* Extracting an untrusted tar archive needs a patched Python (3.9.23, 3.10.18, 3.11.13, 3.12.11,
-  3.13.4 or later): the `tarfile` filters could be bypassed before (CVE-2025-4517 and related).
+* Writing: use a `with` block. A writer which failed or was not closed is never sealed. See the
+  [known issues of the writer](https://github.com/bibi21000/CofferFile/blob/main/SECURITY.md#known-issues-of-the-writer).
+* Extracting an untrusted tar archive needs a recent Python (3.10.22, 3.11.17, 3.12.15, 3.13.16,
+  3.14.9 or later, and always the latest patch release): the `tarfile` filters have been bypassed
+  repeatedly. Python 3.9 has no upstream fix and always warns.
 
 Look at documentation : https://bibi21000.github.io/CofferFile.
 

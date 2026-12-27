@@ -63,8 +63,9 @@ class UnpatchedTarfileWarning(RuntimeWarning):
     """The tarfile extraction filters of this Python are known to be bypassable.
 
     ``filter="data"`` let a crafted archive write outside the destination
-    (CVE-2025-4517 and related CVEs) before Python 3.9.23, 3.10.18, 3.11.13,
-    3.12.11 and 3.13.4. Run a patched Python to extract an archive you do not
+    (CVE-2025-4517, CVE-2026-82049 and others) before Python 3.10.22, 3.11.17,
+    3.12.15, 3.13.16 and 3.14.9; Python 3.9 has no upstream fix and always
+    warns, even if your distribution backported one. Run a patched Python to extract an archive you do not
     fully trust; ``warnings.simplefilter("ignore", UnpatchedTarfileWarning)``
     silences the warning when the archives are yours."""
 

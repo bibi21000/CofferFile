@@ -8,6 +8,52 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 ## [Unreleased]
 
 
+## [2.0.3] - 2026/12/27
+
+No change of the file format, of the cipher suites or of the key derivation profiles.
+
+### Fixed
+
+- **`allow_legacy` must be a `bool`** (audit v7-C-1). A value such as `"false"` was truthy and left the
+  reading of legacy files enabled. `EncryptFile` and `Cryptor` now raise `TypeError` for anything which is not
+  `True` or `False` (`0`, `1` and `None` included).
+- **`atomic=True` no longer replaces the destination when closing the temporary file fails** (audit v7-C-2).
+- **A failed write no longer produces a sealed, unreadable file** (audit v8-C-1). After a `write()` or
+  `flush()` whose output failed, `close()` added the end-of-stream marker and reported success; with
+  `atomic=True` the previous version was destroyed. The writer now refuses later writes, is not sealed nor
+  committed, and `close()` raises `OSError` (unless `abort()` was called).
+- **Invalid `encoding`, `errors` or `newline` types are refused before the file is opened** (audit v8-C-2):
+  with `atomic=True` the destination was replaced by an empty file.
+- **`UnpatchedTarfileWarning` covers the 2026 `tarfile` bypasses** (audit v8-C-4): it is now emitted before
+  Python 3.10.22, 3.11.17, 3.12.15, 3.13.16 and 3.14.9, and on **every Python 3.9**, which has no upstream fix.
+- **A writer which is never closed is no longer sealed** by the garbage collector (audit v8-C-3): it is
+  aborted and a `ResourceWarning` is emitted.
+
+### Changed
+
+- **Always close a writer** (`with` or `close()`). Code which relied on the garbage collector to close it now
+  gets a truncated file, or no file at all with `atomic=True`.
+
+### Tests
+
+- `tests/test_gpt6_boundaries.py` (audit v7.0) and `tests/test_audit_v8_perverse.py` (audit v8.0): boundary
+  and fault-injection tests. Open findings are `xfail(strict=True)`.
+
+### Documentation
+
+- Audit reports v7.0 and v8.0 in `AUDITS.md`.
+- **Corrected the Python versions needed to extract an untrusted tar archive** (audit v8-C-4): the versions
+  given until now are vulnerable to bypasses published in 2026.
+- `SECURITY.md`: known issues of the writer, limits of the append mode.
+
+### Known issues (not fixed in this release, see `AUDITS.md` and `SECURITY.md`)
+
+- With the released versions of `fernetfile`, `naclfile` and `tinkfile`, a bad zstd or tar option can still
+  empty an existing file (v8-C-2): the fix belongs to those packages. The `zstd` layer of `tinkfile` 1.0.1 still seals partial data.
+- An `OSError` of a cipher backend, or a non-blocking source, can end a read early without error (v8-C-5, -6).
+- `allow_weak=` and `unsafe=` accept truthy strings (v8-C-7); an atomic write over a symbolic link copies
+  the mode of its target (v8-C-8).
+
 ## [2.0.2] - 2026/12/19
 
 No change of the file format, of the cipher suites or of the key derivation profiles: files and keys

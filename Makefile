@@ -26,6 +26,13 @@ venv:
 	./venv/bin/pip install -e ../TinkFile
 	./venv/bin/pip install -e ../PyCoffer
 
+# Source archive: `make src.zip`
+COMMONSFILES = AUDITS.md CHANGELOG.md pyproject.toml README.md SECURITY.md tests UPGRADING.md
+
+src.zip:
+	rm -f $@
+	zip -r $@ cofferfile ${COMMONSFILES} -x '*__pycache__*'
+
 build:
 	rm -rf dist
 	./venv/bin/python3 -m build

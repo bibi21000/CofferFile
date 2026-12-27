@@ -99,9 +99,11 @@ MAX_CHUNK_SIZE = 64 * 1024 * 1024
 SAFE_EXTRACTION_FILTER = getattr(tarfile, 'data_filter', None)
 
 
-#: First patch release of each Python in which the extraction filters can not be
-#: bypassed any more (CVE-2025-4517, CVE-2025-4330, CVE-2025-4138, CVE-2024-12718).
-_TARFILE_FIXED = {(3, 9): 23, (3, 10): 18, (3, 11): 13, (3, 12): 11, (3, 13): 4}
+#: First patch release of each Python with every fix of ``filter="data"`` known at
+#: 2026-12-27 (up to CVE-2026-82049 and CVE-2026-87910). Python 3.9 is not listed:
+#: end of life, it has no upstream fix for the advisories of 2026. To be reviewed
+#: at each release: a new advisory makes these numbers obsolete.
+_TARFILE_FIXED = {(3, 10): 22, (3, 11): 17, (3, 12): 15, (3, 13): 16, (3, 14): 9}
 
 
 def _tarfile_filters_are_patched(version=None):
@@ -109,7 +111,7 @@ def _tarfile_filters_are_patched(version=None):
     version = version or sys.version_info
     fixed = _TARFILE_FIXED.get((version[0], version[1]))
     if fixed is None:
-        return tuple(version[:2]) >= (3, 14)    # 3.14 final has the fix; older ones are unsupported
+        return tuple(version[:2]) >= (3, 15)    # 3.15.0 has the fixes; 3.9 and older never
     return version[2] >= fixed
 
 
@@ -117,8 +119,10 @@ def _warn_unpatched_tarfile():
     if not _tarfile_filters_are_patched():
         warnings.warn(
             "This Python's tarfile extraction filters can be bypassed by a crafted archive "
-            "(CVE-2025-4517 and related): upgrade to 3.9.23, 3.10.18, 3.11.13, 3.12.11, "
-            "3.13.4 or later before extracting an archive you do not fully trust.",
+            "(CVE-2025-4517, CVE-2026-82049 and others): upgrade to 3.10.22, 3.11.17, "
+            "3.12.15, 3.13.16, 3.14.9 or later before extracting an archive you do not "
+            "fully trust. Python 3.9 has no upstream fix (fixes backported by a "
+            "distribution can not be detected).",
             UnpatchedTarfileWarning, stacklevel=3)
 
 
@@ -132,8 +136,8 @@ def _make_safe_extraction_mixin(safe_filter):
     you trust.
 
     Having a filter is not enough: ``filter="data"`` was bypassable before Python
-    3.9.23, 3.10.18, 3.11.13, 3.12.11 and 3.13.4 (CVE-2025-4517 and related). On
-    an older patch release, extracting emits an :class:`UnpatchedTarfileWarning`.
+    3.10.22, 3.11.17, 3.12.15, 3.13.16 and 3.14.9, and Python 3.9 has no upstream
+    fix. There, extracting emits an :class:`UnpatchedTarfileWarning`.
     Run a patched Python for an archive you do not fully trust.
     """
     if safe_filter is not None:
@@ -978,6 +982,26 @@ class AbortOnErrorMixin:
             self.abort()
         return super().__exit__(exc_type, exc_value, traceback)
 
+    def __del__(self):
+        # Dropped without close(): abort first, or the close() done by the garbage
+        # collector would seal (and, with atomic=True, commit) partial data
+        writing = False
+        try:
+            if not self.closed:
+                writable = getattr(self, 'writable', None)  # tarfile.TarFile has none
+                writing = writable() if writable else self.mode != 'r'
+                self.abort()
+        except (AttributeError, ValueError):
+            pass  # half built, or detached
+        try:
+            if writing:
+                warnings.warn(f"Unclosed {type(self).__name__} writer: aborted, the file is "
+                    "incomplete", ResourceWarning, source=self)
+        finally:
+            parent = getattr(super(), '__del__', None)  # tarfile.TarFile has none
+            if parent is not None:
+                parent()
+
 
 class _TextFile(AbortOnErrorMixin, io.TextIOWrapper):
     """Text mode: the encrypted file is ``self.buffer``."""
@@ -1061,7 +1085,10 @@ class EncryptFile(BaseStream):
         closed. If an exception leaves the ``with`` block (or :meth:`abort` is
         called) the file is closed **without** the marker: a reader then
         raises :class:`TruncatedError`, instead of taking a partial write for a
-        complete file.
+        complete file. The same applies to a writer which is garbage collected
+        without having been closed (``ResourceWarning``), and to one whose
+        ``write()`` or ``flush()`` failed: it refuses later writes and ``close()``
+        raises ``OSError``.
 
         ``atomic=True`` (filename and ``'w'`` mode only) writes to a temporary
         file in the same directory, ``fsync`` it, and replaces the destination
@@ -1110,6 +1137,9 @@ class EncryptFile(BaseStream):
         # Keep the object safe for close() / __del__ if the constructor fails
         self.fileobj = None
         self._aborted = False
+        self._abort_requested = False  # abort() was called: close() stays silent
+        self._write_error = None  # a failed write: the file can not be completed
+        self._discard = False  # closing a failed writer: drop what is buffered
         self._atomic_tmp = None
         self._atomic_dest = None
         self.chunk_size = chunk_size
@@ -1273,9 +1303,24 @@ class EncryptFile(BaseStream):
         is called.
         """
         self._check_can_write()
+        self._check_write_error()
         written = self._buffer.write(data)
         self._written += written
         return written
+
+    def _check_write_error(self):
+        """Raise if a write failed, unless the writer was :meth:`abort` was called: the writer is
+        then abandoned, and what is still written to it is dropped."""
+        if self._write_error is not None and not self._abort_requested:
+            raise OSError(errno.EIO, "A previous write failed: the file is incomplete "
+                "and can not be completed") from self._write_error
+
+    def _fail(self, exc):
+        """Remember a failed write. The chunk counter may be ahead of what reached
+        the output: sealing the file would make it unreadable."""
+        if self._write_error is None:
+            self._write_error = exc
+        self._aborted = True
 
     def _write_raw(self, data):
         # Called by our self._buffer underlying WriteBufferStream.
@@ -1288,8 +1333,18 @@ class EncryptFile(BaseStream):
             length = data.nbytes
             data = data.tobytes()
 
+        if self._discard:
+            return length
+        self._check_write_error()
+        if self._write_error is not None:
+            return length  # failed, then aborted: dropped
+
         if length > 0:
-            _write_all(self.fileobj, self.crypt.crypt(data))
+            try:
+                _write_all(self.fileobj, self.crypt.crypt(data))
+            except BaseException as exc:
+                self._fail(exc)
+                raise
             self.size += length
             self.offset += length
 
@@ -1335,14 +1390,26 @@ class EncryptFile(BaseStream):
 
         May be called more than once without error. Once the file is
         closed, any other operation on it will raise a ValueError.
+
+        If a ``write()`` or ``flush()`` had failed, the file is closed without its
+        end-of-stream marker (and not committed with ``atomic=True``), then
+        ``OSError`` is raised, unless :meth:`abort` was called.
         """
         fileobj = self.fileobj
-        if fileobj is None or self._buffer.closed:
+        if fileobj is None:
             return
+        if self.mode == WRITE:
+            if self._buffer.closed:
+                # Closed behind our back (the garbage collector can finalise it
+                # first): what it held can not be relied on
+                self._aborted = True
+            if self._write_error is not None:
+                self._discard = True
         done = False
         try:
             if self.mode == WRITE:
-                self._buffer.flush()
+                if not self._buffer.closed:
+                    self._buffer.flush()
                 if not self._aborted:
                     # End-of-stream marker (and content of a new empty file)
                     tail = self.crypt.finish(new_file=self._new_file)
@@ -1355,6 +1422,11 @@ class EncryptFile(BaseStream):
             elif self.mode == READ:
                 self._buffer.close()
             done = True
+        except BaseException as exc:
+            if self.mode == WRITE:
+                self._fail(exc)
+                self._discard = True  # nothing more can be written
+            raise
         finally:
             self.fileobj = None
             myfileobj = self.myfileobj
@@ -1370,6 +1442,9 @@ class EncryptFile(BaseStream):
                         raise
             finally:
                 self._finish_atomic(commit=done and not self._aborted)
+        # Only reached when closing itself worked: report the earlier failure
+        if self.mode == WRITE:
+            self._check_write_error()
 
     def abort(self):
         """Abandon the file being written.
@@ -1382,6 +1457,18 @@ class EncryptFile(BaseStream):
         """
         if getattr(self, 'mode', None) == WRITE:
             self._aborted = True
+            self._abort_requested = True
+
+    def __del__(self):
+        # A writer dropped without close() may hold partial data: never seal it
+        try:
+            if getattr(self, 'mode', None) == WRITE and getattr(self, 'fileobj', None) is not None:
+                # Abort first: the warning may be turned into an error
+                self.abort()
+                warnings.warn(f"Unclosed writer {self.name!r}: aborted, the file is incomplete",
+                    ResourceWarning, source=self)
+        finally:
+            super().__del__()
 
     def __exit__(self, exc_type, exc_value, traceback):
         if exc_type is not None:
@@ -1549,10 +1636,17 @@ class EncryptFile(BaseStream):
         """Flush buffers to disk."""
         self._check_not_closed()
         if self.mode == WRITE:
+            self._check_write_error()
             self._buffer.flush()
-            # Ensure the compressor's buffer is flushed
-            _write_all(self.fileobj, self.crypt.flush())
-            self.fileobj.flush()
+            if self._write_error is not None:
+                return  # failed, then aborted
+            try:
+                # Ensure the compressor's buffer is flushed
+                _write_all(self.fileobj, self.crypt.flush())
+                self.fileobj.flush()
+            except BaseException as exc:
+                self._fail(exc)
+                raise
 
     def fileno(self):
         """Invoke the underlying file object's fileno() method.
@@ -1736,6 +1830,23 @@ def read_format_info(file, max_chunk_size=MAX_CHUNK_SIZE):
             opened.close()
 
 
+def _check_text_args(encoding, errors, newline):
+    """Refuse invalid text arguments *before* a file is opened, truncated or, with
+    ``atomic=True``, replaced."""
+    io.TextIOWrapper(io.BytesIO(), encoding, errors, newline).close()
+
+
+def _wrap_text(binary_file, encoding, errors, newline):
+    try:
+        return _TextFile(binary_file, encoding, errors, newline)
+    except BaseException:
+        abort = getattr(binary_file, 'abort', None)
+        if abort is not None:
+            abort()
+        binary_file.close()
+        raise
+
+
 def _open_t(filename, mode="rb",
          encoding=None, errors=None, newline=None,
          chunk_size=CHUNK_SIZE,
@@ -1771,6 +1882,10 @@ def _open_t(filename, mode="rb",
         if newline is not None:
             raise ValueError("Argument 'newline' not supported in binary mode")
 
+    if "t" in mode:
+        encoding = text_encoding(encoding)
+        _check_text_args(encoding, errors, newline)
+
     frnt_mode = mode.replace("t", "")
     if isinstance(filename, (str, bytes, os.PathLike)):
         binary_file = EncryptFile(filename, mode=frnt_mode, chunk_size=chunk_size, cryptor=cryptor, **cryptor_args)
@@ -1780,8 +1895,7 @@ def _open_t(filename, mode="rb",
         raise TypeError("filename must be a str or bytes object, or a file")
 
     if "t" in mode:
-        encoding = text_encoding(encoding)
-        return _TextFile(binary_file, encoding, errors, newline)
+        return _wrap_text(binary_file, encoding, errors, newline)
     else:
         return binary_file
 
@@ -1817,6 +1931,10 @@ def _open_cls(filename, mode="r",
         if newline is not None:
             raise ValueError("Argument 'newline' not supported in binary mode")
 
+    if "t" in mode:
+        encoding = text_encoding(encoding)
+        _check_text_args(encoding, errors, newline)
+
     frnt_mode = mode.replace("t", "")
     if isinstance(filename, (str, bytes, os.PathLike)):
         binary_file = coffer_cls(filename, mode=frnt_mode, fileobj=None, chunk_size=chunk_size,
@@ -1830,7 +1948,6 @@ def _open_cls(filename, mode="r",
         raise TypeError("filename must be a str or bytes object, or a file")
 
     if "t" in mode:
-        encoding = text_encoding(encoding)
-        return _TextFile(binary_file, encoding, errors, newline)
+        return _wrap_text(binary_file, encoding, errors, newline)
     else:
         return binary_file

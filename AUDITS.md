@@ -9,17 +9,140 @@ compared over time.
 Each project of the family carries its own reports:
 [AesFile](https://github.com/bibi21000/AesFile/blob/main/AUDITS.md) · [FernetFile](https://github.com/bibi21000/FernetFile/blob/main/AUDITS.md) · [NaclFile](https://github.com/bibi21000/NaclFile/blob/main/AUDITS.md) · [TinkFile](https://github.com/bibi21000/TinkFile/blob/main/AUDITS.md).
 Findings of the shared engine that also apply to a wrapper are referenced across
-reports by the engine's finding IDs (`F-n` for report v1.0, `v2-C-n` for report v2.0, `v4-C-n` for report v4.0, `v6-C-n` for report v6.0).
+reports by the engine's finding IDs (`F-n` for report v1.0, `v2-C-n` for report v2.0, `v4-C-n` for report v4.0, `v6-C-n` for report v6.0, `v7-C-n` for report v7.0, `v8-C-n` for report v8.0). *(modified 2026-12-27 — Claude (Anthropic), Claude Sonnet 5.6)*
 
 | Report | Date | Auditor | Agent / version |
 |---|---|---|---|
-| **v7.0** (below, first) | 2026-12-26 | OpenAI | GPT-6 (ChatGPT) |
+| **v8.0** (below, first) | 2026-12-27 | Claude (Anthropic) | Claude Sonnet 5.6 (`claude-sonnet-5-6`) |
+| **v7.0** | 2026-12-26 | OpenAI | GPT-6 (ChatGPT) *(modified 2026-12-27 — Claude (Anthropic), Claude Sonnet 5.6)* |
 | v6.0 | 2026-12-19 | Claude (Anthropic) | Claude Code — Claude Sonnet 5.5 (`claude-sonnet-5-5`) |
 | v5 | — | not archived here | cited by `CHANGELOG.md` and the tests as findings `v5-2`, `v5-4`; if archived, it belongs between v6.0 and v4.0 |
 | v4.0 | 2026-12-15 | Google | Gemini 4 Hydrogen |
 | v3.0 | 2026-12-12 | OpenAI | GPT-6 (ChatGPT) |
 | v2.0 | 2026-12-12 | Claude (Anthropic) | Claude Sonnet 5.5 |
 | v1.0 | 2026-12-12 | Vibe Code (Mistral AI) | zai-glm-5-3-flash-vibe-free |
+
+---
+
+## Report v8.0 — 2026-12-27 — Claude (Anthropic), Claude Sonnet 5.6
+
+| Field | Value |
+|---|---|
+| **Report version** | 8.0 — security and robustness audit of the 2.0.3 candidate, with executed proofs of concept |
+| **Date** | 2026-12-27 |
+| **Agent** | Claude (Anthropic), claude.ai chat with code execution |
+| **Agent / model version** | Claude Sonnet 5.6 (`claude-sonnet-5-6`) |
+| **Package version** | `cofferfile` 2.0.3 (`pyproject.toml`), source taken from the maintainer's `src.zip`; `cofferfile/*.py` identical to GitHub `main` at audit time |
+| **Scope** | All of `cofferfile/`; the tests; `README.md`, `SECURITY.md`, `UPGRADING.md`, `CHANGELOG.md`; `Makefile`, CI files and `FORMAT.md` (read from GitHub `main`, not part of the archive); behaviour of the cipher packages, both published (PyPI) and `main` (GitHub), for the findings of the engine which reach them |
+| **Method** | Line-by-line reading; fault injection on the write path (including one real OS error, `RLIMIT_FSIZE`); exhaustive chunk splicing; suites run on CPython 3.9–3.14; branch coverage; `ruff`, `bandit`, `pip-audit`; comparison with the wheels on PyPI; review of the CPython `tarfile` advisories published in 2026 |
+| **Code changes** | The audit itself changed no line of `cofferfile/`. **Afterwards, at the maintainer's request, v8-C-1, v8-C-2, v8-C-3 and v8-C-4 were fixed** in `cofferfile/__init__.py` and `errors.py`; `tests/test_tar_patch_warning.py` updated. Also added `tests/test_audit_v8_perverse.py`; updated this file, `CHANGELOG.md`, `README.md`, `SECURITY.md`, `UPGRADING.md`. Patches for the `tar`/`zstd` layers of `fernetfile`, `naclfile` and `tinkfile` *(modified 2026-12-27 — Claude (Anthropic), Claude Sonnet 5.6)* |
+
+### 1. Executive summary
+
+**Verdict: no way was found to forge or reorder authenticated data inside a stream. The weak point was the writer: `atomic=True` did not keep its promise in several failure cases. One High, three Medium, four Low, six informational findings.** The High and the three Medium findings (v8-C-1 to -4) are now fixed (v8-C-2 in the wrappers: patches delivered, not released); the findings below describe the code as it was audited. *(modified 2026-12-27 — Claude (Anthropic), Claude Sonnet 5.6)*
+
+| ID | Severity | Finding *(modified 2026-12-27 — Claude (Anthropic), Claude Sonnet 5.6)* |
+|---|---|---|
+| v8-C-1 | **High** — **FIXED** | After a failed write, `close()` seals the file and reports success; with `atomic=True` the good destination is replaced by an unreadable file *(modified 2026-12-27 — Claude (Anthropic), Claude Sonnet 5.6)* |
+| v8-C-2 | Medium — **FIXED** | Bad text-mode arguments (and, in wrappers, bad zstd/tar arguments) replace an atomic destination by an empty file *(modified 2026-12-27 — Claude (Anthropic), Claude Sonnet 5.6)* |
+| v8-C-3 | Medium — **FIXED** | A writer which is never closed is sealed and committed by the garbage collector *(modified 2026-12-27 — Claude (Anthropic), Claude Sonnet 5.6)* |
+| v8-C-4 | Medium — **FIXED** | The "patched Python" thresholds for tar extraction are obsolete: no warning on vulnerable interpreters *(modified 2026-12-27 — Claude (Anthropic), Claude Sonnet 5.6)* |
+| v8-C-5 | Low | An `OSError` of the cipher backend at a stream boundary silently truncates the data |
+| v8-C-6 | Low | `None` from a non-blocking source is taken for the end of the file |
+| v8-C-7 | Low | `allow_weak="false"` and `unsafe="no"` enable what they seem to disable |
+| v8-C-8 | Low | `atomic=True` over a symbolic link copies the mode of the link's target |
+| v8-C-9 … v8-C-14 | Info | KDF key length, falsy file objects, `verify()` with a prefix, `read_format_info()`, mode strings, append mode limits |
+
+### 2. Findings
+
+#### v8-C-1 — High — A failed write does not poison the writer
+* **Status:** fixed after this audit. A failed `write()` or `flush()` of the output (any exception, `KeyboardInterrupt` included) poisons the writer: no end marker, nothing committed, later `write()`/`flush()` raise `OSError`, and `close()` closes the file then raises `OSError`. `abort()` acknowledges the failure and makes the teardown silent. The `RLIMIT_FSIZE` proof now ends with `OSError` and the previous file intact. *(modified 2026-12-27 — Claude (Anthropic), Claude Sonnet 5.6)*
+* **Where:** `EncryptFile._write_raw`, `flush()`, `close()`.
+* **What:** `Cryptor.crypt()` advances the chunk counter before the bytes reach the sink. When `write()` or `flush()` raises and the caller then closes the file (no `with` block, or the error caught inside it), `close()` adds the end marker and, with `atomic=True`, renames the temporary file over the destination. The counter has a gap, so the result can not be read.
+* **Proof (executed):** `atomic=True` over a good file, `RLIMIT_FSIZE` making a real `EFBIG`, limit lifted before `close()` (as when disk space is freed): `close()` **succeeds**, the destination then raises `AuthenticationError`. With an injected `ENOSPC`: `IntegrityError: Stream starts at chunk 512 instead of 0`.
+* **Impact:** irreversible loss of the previous version, which `atomic=True` exists to protect. The reader does detect the damage: no wrong data is returned. An error which persists until `close()` does not trigger it (`close()` fails too, nothing is committed).
+* **Affected:** the engine; `aesfile` 2.0.0, `fernetfile` 2.0.0, `naclfile` 2.0.0 (PyPI); `fernetfile`, `naclfile`, `tinkfile` on GitHub `main`. **Not** `aesfile` 2.0.1 (GitHub), which already works around it in the wrapper.
+* **Recommendation:** move that workaround into the engine: remember the first write error, `abort()`, refuse later writes, raise `OSError` from `close()`.
+
+#### v8-C-2 — Medium — A constructor which fails late commits an empty file
+* **Status:** fixed after this audit: in the engine (`_open_t` and `_open_cls` validate the text arguments before anything is opened), and in the wrappers by the patches described below, which are **not released**. *(modified 2026-12-27 — Claude (Anthropic), Claude Sonnet 5.6)*
+* **Wrappers, follow-up:** fixed in `fernetfile`, `naclfile` and `tinkfile` by patches against their GitHub `main` (scratch check of the options, then `abort()` before `close()`), delivered apart from this repository: **not released**. Every released version other than `aesfile` 2.0.1 (GitHub) should be assumed affected: check the options before opening. The damage also happened without `atomic=True`, and for a bad `zstd_dict`. *(modified 2026-12-27 — Claude (Anthropic), Claude Sonnet 5.6)*
+* **Where:** `_open_t`, `_open_cls`: the `EncryptFile` is opened before `TextIOWrapper` validates `encoding` / `newline`.
+* **What:** the orphaned writer is collected, sealed and committed. `encoding="no-such-codec"` with `atomic=True` leaves an **empty** file in place of the previous one.
+* **Related, in the wrappers:** their zstd and tar classes call `close()` (not `abort()` first) when their own constructor fails. An invalid `level_or_option` empties the destination with `fernetfile.zstd`, `naclfile.zstd`, `tinkfile.zstd` (`main`); an invalid tar argument does the same with `fernetfile.tar` and `tinkfile.tar`.
+* **Recommendation:** validate the text arguments before opening (as `aesfile` 2.0.1 does); in every constructor error path, `abort()` before `close()`.
+
+#### v8-C-3 — Medium — The garbage collector seals a forgotten writer
+* **Status:** fixed after this audit: `EncryptFile.__del__` and `AbortOnErrorMixin.__del__` (text, zstd and tar layers) abort and emit `ResourceWarning`. A buffer finalised before its file no longer seals anything. Checked with the four cipher packages on GitHub `main`. **Not covered:** the `zstd` layer of `tinkfile` 1.0.1 (PyPI) does not use `AbortOnErrorMixin` and still seals partial data, even after an exception in a `with` block. *(modified 2026-12-27 — Claude (Anthropic), Claude Sonnet 5.6)*
+* **Where:** `EncryptFile` has no `__del__`; `io.IOBase.__del__` calls `close()`.
+* **What:** a writer dropped because of an exception outside a `with` block gets an end marker, and with `atomic=True` replaces the destination: partial data is certified complete. Reproduced 200/200 with the engine, with and without a reference cycle. The docstring suggests instead that an unclosed atomic writer only leaves a `.tmp` file.
+* **Recommendation:** a `__del__` which aborts and emits `ResourceWarning`, also covering the case where the buffer was finalised first (see `aesfile` 2.0.1). This changes behaviour for code which relies on the collector to close files.
+
+#### v8-C-4 — Medium — Obsolete thresholds for `tarfile`
+* **Status:** fixed after this audit, the maintainer choosing to warn on every 3.9. Thresholds: 3.10.22, 3.11.17, 3.12.15, 3.13.16, **3.14.9** (first 3.14 with CVE-2026-87910; 3.14.10, quoted below, only adds a `tar_filter` fix which the default `data` filter does not need), and every release from 3.15.0. Fixes backported by distributions can not be detected, and the table has to be reviewed at each release. *(modified 2026-12-27 — Claude (Anthropic), Claude Sonnet 5.6)*
+* **Where:** `_TARFILE_FIXED`, `_tarfile_filters_are_patched()`, the warning text, the docstrings; `README.md` and `SECURITY.md` (corrected by this audit).
+* **What:** the code calls 3.9.23, 3.10.18, 3.11.13, 3.12.11, 3.13.4 and every 3.14 "patched". The `data` filter has had further bypasses since, among them CVE-2026-7774, CVE-2026-11940, CVE-2026-19672 and CVE-2026-82049 (the last one does not affect final 3.14 releases). No `UnpatchedTarfileWarning` is emitted on those interpreters.
+* **Versions to use** (from the CPython announcements, at the date of this report): 3.11.17, 3.12.15, 3.13.16, 3.14.10 or later. 3.10.22 is the last 3.10 (end of life). 3.9 is end of life and has no upstream fix for the 2026 advisories (a distribution may backport them). The 3.12 changelog also listed Windows-specific fixes not yet released.
+* **Sources:** <https://discuss.python.org/t/python-3-10-22-3-11-17-3-12-15-3-13-16-and-3-14-8-are-now-available/109296>, <https://docs.python.org/3.12/whatsnew/changelog.html>.
+* **Recommendation:** update the table (and the tests which pin it), or stop claiming that a version number is safe. A version check can not see distribution backports, so it can also warn wrongly.
+
+#### v8-C-5 — Low — `trailing_error=OSError`
+* **Where:** `EncryptFile.__init__` → `DecryptReader`.
+* **What:** inherited from the compression readers of CPython: an `OSError` raised by `decrypt()` at a chunk boundary is treated as trailing garbage. A cipher calling a remote key service (`ConnectionError` is an `OSError`) returns only the first stream, **without error**. None of the four published ciphers was seen raising `OSError`.
+* **Recommendation:** pass no `trailing_error`.
+
+#### v8-C-6 — Low — Non-blocking sources
+* **Where:** `DecryptReader.read()`.
+* **What:** `fp.read()` returning `None` gives `TruncatedError` inside a stream, and between two streams a normal end of file: the following streams are silently lost. `read_format_info()` raises `BlockingIOError` correctly.
+* **Recommendation:** same test in the reader.
+
+#### v8-C-7 — Low — Truthiness of security switches (same class as v7-C-1)
+* **What:** `Cryptor.derive("pw", N=2, allow_weak="false")` derives a key. On a Python without extraction filter, `extractall(unsafe="no")` extracts, path traversal included.
+* **Recommendation:** require `bool`, as for `allow_legacy`.
+
+#### v8-C-8 — Low — Mode of a replaced symbolic link
+* **Where:** `_open_atomic`, `shutil.copymode(dest, tmp)`.
+* **What:** the link is replaced (as documented) but the new file takes the mode of the **target**: a link to a `0666` file yields a `0666` file despite `umask 077`. Set-id bits of a replaced regular file are copied too. `copymode` works on a path: in a directory writable by others (not sticky), `fchmod` on the descriptor would avoid a race (reviewed, not exploited).
+* **Recommendation:** `os.lstat`, copy `& 0o777` of regular files only, with `fchmod`.
+
+#### v8-C-9 … v8-C-14 — Informational
+* **v8-C-9:** `derive(..., key_len=1)` returns a 1-byte key; there is a floor on N, r, p but not on `key_len` (extends v6-C-13).
+* **v8-C-10:** `close()` tests `if myfileobj:`; a file object with `__len__() == 0` is never closed.
+* **v8-C-11:** `verify()` and backward `seek()` go back to offset 0 of the file object, not to where the data started (standard library readers do the same). With a prefix before the data they fail.
+* **v8-C-12:** `read_format_info()` accepts non-zero reserved words. The v6.0 report (§5, row v4-C-5) states this was fixed with v6-C-10: it was not. Harmless (that function is not an integrity check).
+* **v8-C-13:** with a file object, any mode starting with `r`, `w`, `a`, `x` is accepted (`"rzzz"`, `"r+"`).
+* **v8-C-14:** append mode (documentation, added to `SECURITY.md`): removing the last appended streams is not detectable (already in `FORMAT.md`); an append which is aborted makes the end of the file unverifiable and further appends are refused; concurrent appenders are not locked out.
+
+### 3. Verification of earlier reports
+
+| ID | Status on 2026-12-27 |
+|---|---|
+| v7-C-1, v7-C-2 | **Fixed, now executed:** the 12 tests of `test_gpt6_boundaries.py`, not run by report v7.0, pass. These fixes are **not** in `cofferfile` 2.0.2 on PyPI (wheel compared): they ship with 2.0.3 |
+| v6-C-1 | **Open:** the newest `tinkfile` on PyPI is still 1.0.1 (no header authentication, no `atomic=`) |
+| v6-C-2, -3, -4 | **Open** on GitHub `main`: `pip-audit.yml` installs the missing extra `.[zstd]`; `make release-check` still ignores a dirty tree (`-@test`); publication actions are not pinned by SHA |
+| v6-C-11 | **Open** (`pyproject.toml`) |
+| v6-C-12, -14, -15 | Unchanged; Python 3.9 and 3.10 are both end of life |
+
+### 4. Evidence
+
+| Check | Result |
+|---|---|
+| Pre-existing suite, CPython 3.12.3 (without benchmarks and PyCoffer) | 2212 passed, 22 skipped |
+| Suite with the new tests, CPython 3.9.25 / 3.10.20 / 3.11.15 / 3.13.14 / 3.14.6, **without** `test_chain.py` and the bit-flip and every-offset truncation tests | 2237 passed, 22 skipped, 24 xfailed on each |
+| `test_audit_v8_perverse.py` | at the audit: 45 passed, 24 xfailed; after the fixes: 71 passed, 14 xfailed *(modified 2026-12-27 — Claude (Anthropic), Claude Sonnet 5.6)* |
+| Whole suite after the fixes (without benchmarks and PyCoffer), CPython 3.9–3.14 | 2285 passed, 22 skipped, 14 xfailed on each *(modified 2026-12-27 — Claude (Anthropic), Claude Sonnet 5.6)* |
+| Validity of the 24 `xfail` | with temporary fixes applied to a throw-away copy, all 24 turn into strict XPASS |
+| Coverage of `cofferfile/` (3.12, before the new tests) | 99 %: every statement run, 2 partial branches. None of the findings above is visible in coverage |
+| `ruff check cofferfile`, `bandit -r cofferfile` | no finding |
+| `pip-audit` of the installed dependencies (`tinkfile` skipped, installed from a path) | no known vulnerability |
+
+### 5. New tests
+
+`tests/test_audit_v8_perverse.py` (identity cipher, no crypto backend needed): all 55,986 splicings of 1 to 6 chunks of two streams; sources and sinks moving as little as one byte per call; a sink failing at each of its `write()` calls; forgotten writers; mistyped arguments. Open findings are `xfail(strict=True)`: remove the marker when one is fixed.
+
+### 6. Limits
+
+Linux x86-64 only. Benchmarks and the PyCoffer tests were not run. No concurrent race was exploited. The `tarfile` CVEs were not reproduced: their status comes from the published announcements. The cipher packages were tested on the paths described here, not audited. An AI audit is not an independent certification.
 
 ---
 

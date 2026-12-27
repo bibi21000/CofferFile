@@ -1,6 +1,6 @@
 """Finding v2-C-12: having a ``tarfile`` extraction filter is not enough, the filters
-were bypassable before 3.9.23, 3.10.18, 3.11.13, 3.12.11 and 3.13.4 (CVE-2025-4517 and
-related). Extracting on such a Python warns (``UnpatchedTarfileWarning``)."""
+are bypassable before 3.10.22, 3.11.17, 3.12.15, 3.13.16 and 3.14.9, and on every 3.9
+(audit v8-C-4). Extracting on such a Python warns (``UnpatchedTarfileWarning``)."""
 import importlib
 import io
 import tarfile
@@ -13,12 +13,13 @@ from cofferfile import UnpatchedTarfileWarning, _tarfile_filters_are_patched
 
 
 @pytest.mark.parametrize("version, patched", [
-    ((3, 9, 22), False), ((3, 9, 23), True), ((3, 9, 30), True),
-    ((3, 10, 17), False), ((3, 10, 18), True),
-    ((3, 11, 12), False), ((3, 11, 13), True),
-    ((3, 12, 10), False), ((3, 12, 11), True),
-    ((3, 13, 3), False), ((3, 13, 4), True),
-    ((3, 14, 0), True), ((3, 15, 0), True),
+    ((3, 8, 20), False), ((3, 9, 23), False), ((3, 9, 99), False),
+    ((3, 10, 21), False), ((3, 10, 22), True),
+    ((3, 11, 16), False), ((3, 11, 17), True),
+    ((3, 12, 14), False), ((3, 12, 15), True),
+    ((3, 13, 15), False), ((3, 13, 16), True),
+    ((3, 14, 8), False), ((3, 14, 9), True),
+    ((3, 15, 0), True), ((3, 16, 0), True),
 ])
 def test_the_first_patched_release_of_every_python(version, patched):
     assert _tarfile_filters_are_patched(version) is patched

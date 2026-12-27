@@ -60,10 +60,13 @@ Things to do on your side:
   `read()` calls): measured, about 4 times the size of the encrypted chunk, so a
   hostile chunk of 60 MiB costs about 240 MiB of RAM with the default limit.
 * **tar archives.** `extract()` and `extractall()` use the `data` filter of
-  `tarfile`, which was bypassable (CVE-2025-4517 and related CVEs) before Python
-  3.9.23, 3.10.18, 3.11.13, 3.12.11 and 3.13.4. Run a patched Python when you
-  extract an archive you do not fully trust. Where the interpreter has no extraction
-  filter at all, `UnsafeExtractionError` is raised.
+  `tarfile`, which has been bypassed several times. To extract an archive you do not
+  fully trust, run **3.10.22, 3.11.17, 3.12.15, 3.13.16, 3.14.9 or a later release**
+  (state at 2026-12-27: always take the latest one). Older releases, and **every
+  3.9** (end of life, no upstream fix), emit `UnpatchedTarfileWarning`. A version
+  number can not reveal a fix backported by your distribution, nor an advisory published
+  after this release. Where the interpreter has no extraction filter at all,
+  `UnsafeExtractionError` is raised.
 * **Permissions.** New files are created with mode 0600 (`permissions=` for another
   mode). `permissions=` must be an `int` from `0` to `0o777`, anything else raises
   `ValueError` before the file is opened (since 2.0.2). The umask can only
@@ -71,12 +74,34 @@ Things to do on your side:
   A file which is replaced by `atomic=True` keeps its permission bits, but not
   its owner (see [Atomic writes](#atomic-writes-atomictrue)).
 
+## Failed and forgotten writers
+
+Since 2.0.3, a writer whose `write()` or `flush()` failed is never sealed nor committed:
+`close()` raises `OSError`. A writer which is not closed is aborted by the garbage collector
+(`ResourceWarning`). Use a `with` block.
+
+## Known issues of the writer
+
+Open in 2.0.3 (audit v8.0, see [AUDITS.md](AUDITS.md)). Until they are fixed:
+
+* **zstd and tar options of the cipher packages:** with the current releases of `fernetfile`,
+  `naclfile` and `tinkfile`, check them before opening: a bad value can empty an existing file,
+  atomic or not (v8-C-2). Upgrade these packages once they have released the fix.
+* **`tinkfile` 1.0.1:** its `zstd` layer seals a file left by an exception (v8-C-3).
+* **Append mode:** the removal of the last appended streams is not detectable; if an append is
+  aborted the file ends in `TruncatedError` and further appends are refused; nothing prevents two
+  processes from appending at the same time.
+* **Reading:** a non-blocking source which returns `None`, or a custom cipher raising `OSError`,
+  can end a read early without error (v8-C-5, v8-C-6).
+* `allow_weak=` and `unsafe=` must be given real booleans (v8-C-7).
+
 ## Atomic writes (`atomic=True`)
 
 `atomic=True` (a filename and the `'w'` mode) writes to a temporary file
 `.coffer-XXXXXXXX.tmp` in the destination directory, `fsync`s it, and renames it over
 the destination when the file is closed without error. A crash, an exception leaving
-the `with` block or `abort()` leaves the previous version untouched, and a reader
+the `with` block or `abort()` leaves the previous version untouched (with the exceptions listed in
+[Known issues of the writer](#known-issues-of-the-writer)), and a reader
 never sees a half-written file. The `'a'` and `'x'` modes and file objects are refused
 with `ValueError`.
 
@@ -87,7 +112,8 @@ write:
   the old one keep the old content.
 * **A symbolic link is replaced** by a regular file, and its target is left
   untouched (a plain write goes through the link). To write the target, pass
-  `os.path.realpath(path)`. `nofollow=True` refuses a link when the file is opened; a
+  `os.path.realpath(path)`. The new file takes the permission bits of the **target**
+  of the link (v8-C-8). `nofollow=True` refuses a link when the file is opened; a
   name which becomes a link after that is replaced, never followed: nothing is
   written through it.
 * **The owner and the group become those of the process.** The permission bits of the
