@@ -10,7 +10,6 @@ authors = [
 maintainers = [
   {name = "bibi21000", email = "bibi21000@gmail.com"}
 ]
-packages = ["cofferfile"]
 dependencies = [
   'importlib_metadata < 7; python_version < "3.10"',
 ]
@@ -65,6 +64,20 @@ build-backend = "hatchling.build"
 include = [
   "/cofferfile",
 ]
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "/cofferfile",
+  "/SECURITY.md",
+  "/UPGRADING.md",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["cofferfile"]
+
+[tool.hatch.build.targets.wheel.extra-metadata]
+"SECURITY.md" = "SECURITY.md"
+"UPGRADING.md" = "UPGRADING.md"
 
 [tool.hatch.metadata]
 allow-direct-references = true

@@ -27,7 +27,7 @@ venv:
 	./venv/bin/pip install -e ../PyCoffer
 
 # Source archive: `make src.zip`
-COMMONSFILES = AUDITS.md CHANGELOG.md pyproject.toml README.md FORMAT.md SECURITY.md tests UPGRADING.md
+COMMONSFILES = AUDITS.md CHANGELOG.md pyproject.toml README.md FORMAT.md SECURITY.md tests UPGRADING.md LICENSE
 
 src.zip:
 	rm -f $@
