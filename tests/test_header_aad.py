@@ -7,6 +7,7 @@ import io
 import struct
 
 import pytest
+from cofferfile import UnsupportedVersionError
 
 import cofferfile
 from cofferfile import (
@@ -105,7 +106,7 @@ def test_downgrade_of_every_header_to_legacy_is_detected():
     sequence checks (and the end marker) are bypassed."""
     chunks = [_set_header(c, format_version=0) for c in _chunks(_write())]
     with pytest.raises(AuthenticationError):
-        _read(b"".join(chunks))
+        _read(b"".join(chunks), allow_legacy=True)
 
 
 def test_removed_chunk_with_downgraded_headers_is_detected():
@@ -113,10 +114,10 @@ def test_removed_chunk_with_downgraded_headers_is_detected():
     del chunks[1]
     blob = b"".join(_set_header(c, format_version=0) for c in chunks)
     with pytest.raises(AuthenticationError):
-        _read(blob)
+        _read(blob, allow_legacy=True)
     # and, as before, without the downgrade the sequence check catches it
     with pytest.raises(IntegrityError):
-        _read(b"".join(chunks))
+        _read(b"".join(chunks), allow_legacy=True)
 
 
 def test_reordered_chunks_with_downgraded_headers_is_detected():
@@ -124,7 +125,7 @@ def test_reordered_chunks_with_downgraded_headers_is_detected():
     chunks[0], chunks[1] = chunks[1], chunks[0]
     blob = b"".join(_set_header(c, format_version=0) for c in chunks)
     with pytest.raises(AuthenticationError):
-        _read(blob)
+        _read(blob, allow_legacy=True)
 
 
 def test_suite_downgrade_is_detected():
@@ -152,11 +153,11 @@ def test_legacy_format_written_on_purpose_still_reads():
     """format_version=0 is a choice of the writer (compat with an old
     reader): the header is bound too, the file reads back."""
     blob = _write(format_version=0)
-    assert _read(blob) == b"x" * 250
+    assert _read(blob, allow_legacy=True) == b"x" * 250
     # but the header of such a file can not be turned into a v1 one
     chunks = [_set_header(c, format_version=1) for c in _chunks(blob)]
     with pytest.raises(AuthenticationError):
-        _read(b"".join(chunks))
+        _read(b"".join(chunks), allow_legacy=True)
 
 
 def test_files_written_before_the_aad_suite_are_still_readable():
@@ -170,7 +171,7 @@ def test_old_suite_header_is_not_authenticated_but_payload_version_is():
     chunks = [_set_header(c, format_version=0) for c in _chunks(_write(Suite0))]
     # Relabelled legacy: not an authentication error (no AAD), the sequence is
     # simply no longer checked, and the payload keeps its v1 prefix.
-    out = ToyAead().decrypt(b"".join(chunks))
+    out = ToyAead(allow_legacy=True).decrypt(b"".join(chunks))
     assert out != b"x" * 250
 
 
@@ -178,8 +179,8 @@ def test_verify_tail_authenticates_the_header():
     blob = _write()
     last = _chunks(blob)
     tampered = b"".join(last[:-1]) + _set_header(last[-1], format_version=0)
-    with pytest.raises(AuthenticationError):
-        ToyAead().verify_tail(io.BytesIO(tampered))
+    with pytest.raises((AuthenticationError, UnsupportedVersionError)):
+        ToyAead(allow_legacy=True).verify_tail(io.BytesIO(tampered))
     assert ToyAead().verify_tail(io.BytesIO(blob)) == len(last)
 
 

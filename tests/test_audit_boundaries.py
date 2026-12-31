@@ -266,13 +266,13 @@ def test_partial_downgrade_is_refused_by_default(cipher, fmt, suite):
 
 
 def test_downgrade_00_is_refused_by_the_aead_ciphers(cipher):
-    """AES-OCB and Tink pass the header as associated data: even with the default
+    """AES-OCB and Tink pass the header as associated data: even with
     allow_legacy=True a rewritten header fails the authentication."""
     if cipher.name not in ("aes", "tink"):
         pytest.skip("Fernet / NaCl embed a copy of the header: see the test below")
     blob = rewrite_headers(cipher.encrypt(PAYLOAD, chunk_size=CS), 0, 0)
     with pytest.raises(AuthenticationError):
-        cipher.decrypt(blob)
+        cipher.decrypt(blob, allow_legacy=True)
 
 
 def test_downgrade_00_must_be_refused_by_default(cipher):
@@ -300,16 +300,13 @@ def test_forged_removal_after_downgrade_must_not_be_accepted(cipher):
 
 # -------------------- whole streams: the documented limit of append mode (v2-C-4)
 
-def test_whole_stream_splice_and_reorder_characterization(cipher):
-    """FORMAT.md documents that a whole stream can be removed or replayed. The same
-    holds for streams of ANOTHER file written with the same key, and for their
-    order: each stream only proves itself. Pinned here; bind the streams to a
-    context (filename, id...) at application level if this matters."""
+def test_whole_stream_splice_and_reorder_are_refused(cipher):
+    """Format 2 chains the streams of a file: two whole files can not be concatenated."""
     a = cipher.encrypt(b"A" * 100, chunk_size=CS)
     b = cipher.encrypt(b"B" * 100, chunk_size=CS)
-    assert cipher.decrypt(a + b) == b"A" * 100 + b"B" * 100   # splice of two files
-    assert cipher.decrypt(b + a) == b"B" * 100 + b"A" * 100   # reorder
-    assert cipher.decrypt(a + a) == b"A" * 200                # replay
+    for forged in (a + b, b + a, a + a):   # splice, reorder, replay: refused since 3.0
+        with pytest.raises(IntegrityError):
+            cipher.decrypt(forged)
 
 
 def test_a_single_chunk_cannot_be_replayed_inside_a_stream(cipher):
@@ -387,17 +384,15 @@ def test_symlink_policy(tmp_path, cipher):
 
 
 @pytest.mark.skipif(not hasattr(os, "symlink"), reason="needs symlinks")
-def test_default_open_writes_through_a_symlink_characterization(tmp_path, cipher):
-    """CHARACTERIZATION (v2-C-8, Info): like open(), the default follows a symlink
-    and truncates its target. In a directory others can write to, pass nofollow=True
-    or atomic=True."""
+def test_default_open_refuses_to_write_through_a_symlink(tmp_path, cipher):
+    """v2-C-8, changed in 3.0: the default does not follow a link when writing."""
     victim = tmp_path / "victim.txt"
     link = tmp_path / "link.enc"
     victim.write_text("PRECIOUS")
     link.symlink_to(victim)
-    with cipher.mod.open(str(link), "wb", **cipher.key_kw) as f:
-        f.write(b"x")
-    assert victim.read_bytes() != b"PRECIOUS"
+    with pytest.raises(OSError):
+        cipher.mod.open(str(link), "wb", **cipher.key_kw)
+    assert victim.read_bytes() == b"PRECIOUS"
 
 
 def test_file_that_was_never_closed_is_never_corrupt(tmp_path, cipher):
@@ -428,24 +423,20 @@ def test_exception_inside_with_leaves_a_truncated_file(tmp_path, cipher):
             r.read()
 
 
-def test_two_concurrent_appenders_are_detected_not_silently_mixed(tmp_path, cipher):
-    """No locking (v2-C-9, Info): two handles appending to the same file interleave
-    their chunks. The damage is DETECTED at read time (IntegrityError), never
-    silent. Serialise writers (filelock...) at application level."""
+def test_a_second_concurrent_appender_is_refused(tmp_path, cipher):
+    """An appender locks the file: a second one is refused (POSIX)."""
     path = str(tmp_path / "concurrent.enc")
     with cipher.mod.open(path, "wb", chunk_size=CS, **cipher.key_kw) as f:
         f.write(b"base-")
     a = cipher.mod.open(path, "ab", chunk_size=CS, **cipher.key_kw)
-    b = cipher.mod.open(path, "ab", chunk_size=CS, **cipher.key_kw)
+    with pytest.raises(BlockingIOError):
+        cipher.mod.open(path, "ab", chunk_size=CS, **cipher.key_kw)
     a.write(b"A" * 300)
-    b.write(b"B" * 300)
-    a.flush()
-    b.flush()
     a.close()
-    b.close()
-    with pytest.raises(IntegrityError):
-        with cipher.mod.open(path, "rb", **cipher.key_kw) as r:
-            r.read()
+    with cipher.mod.open(path, "ab", chunk_size=CS, **cipher.key_kw) as b:  # lock released
+        b.write(b"B" * 300)
+    with cipher.mod.open(path, "rb", **cipher.key_kw) as r:
+        assert r.read() == b"base-" + b"A" * 300 + b"B" * 300
 
 
 def test_forward_seek_in_write_mode_writes_zeros(cipher):

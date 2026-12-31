@@ -13,6 +13,8 @@ version     plaintext of a chunk
             data. The header is *inside* the authenticated payload, so it
             can not be modified: it detects removed, duplicated, reordered,
             truncated chunks and chunks coming from another file.
+2           version 1, plus the stream number in every chunk and the previous
+            stream id in the first one: appended streams can not be reordered.
 ==========  ==============================================================
 
 The header of a chunk is *not* encrypted. For the ciphers with an AEAD
@@ -28,6 +30,7 @@ In short: write a ``ChunkFormat`` subclass, decorate it with
 :func:`register_chunk_format`, and change ``CURRENT_FORMAT_VERSION``. Never
 modify or remove an existing format: it is needed to read old files.
 """
+import hmac
 import os
 import struct
 
@@ -41,6 +44,7 @@ __all__ = [
     "LegacyChunkFormat",
     "StreamState",
     "V1ChunkFormat",
+    "V2ChunkFormat",
     "get_chunk_format",
     "register_chunk_format",
 ]
@@ -49,7 +53,7 @@ FORMAT_LEGACY = 0
 
 # The version written by default. The only line to change to switch the
 # default format of all the ciphers (the older ones stay readable).
-CURRENT_FORMAT_VERSION = 1
+CURRENT_FORMAT_VERSION = 2
 
 CHUNK_FORMATS = {}
 """Registry : format version -> :class:`ChunkFormat` instance."""
@@ -81,15 +85,32 @@ class StreamState:
 
     One object is used for writing and another one for reading.
     """
-    __slots__ = ("counter", "open", "stream_id")
+    __slots__ = ("anchor", "context", "counter", "open", "previous_id", "stream_id", "streams",
+        "versions")
 
     def __init__(self):
+        # The chain of the streams of a file: kept from one stream to the next
+        self.streams = 0                 # streams ended (formats 1 and 2)
+        self.previous_id = bytes(16)     # identifier of the last one (format 2)
+        self.versions = set()            # chunk formats seen (reading)
+        self.context = None              # digest of the context of the file (format 2)
+        self.anchor = None               # (streams, id) the file must hold
         self.reset()
 
     def reset(self):
         self.open = False        # a stream was started and is not finished
         self.stream_id = None    # random identifier shared by the chunks of a stream
         self.counter = 0         # number of chunks seen / written in this stream
+
+
+def _refuse_mix(state, version):
+    """A format 2 chain covers a whole file: nothing older can be mixed with it."""
+    if state.context is not None and version != 2:
+        raise IntegrityError(f"A context was given and a format {version} file can not be "
+            "bound to one: convert it (cofferf convert --context) or open it without")
+    if state.versions and (version == 2) != (2 in state.versions):
+        raise IntegrityError("Chunks of format 2 and of an older format in the same file: "
+            "the file was modified, or written by concatenating files")
 
 
 class ChunkFormat:
@@ -119,6 +140,9 @@ class ChunkFormat:
         """
         raise NotImplementedError
 
+    def resume(self, state, plain):
+        """Prepare the writer ``state`` to append after the final chunk ``plain``."""
+
     def is_final(self, plain):
         """Whether the decrypted chunk ``plain`` ends its stream.
 
@@ -143,10 +167,12 @@ class LegacyChunkFormat(ChunkFormat):
         return data
 
     def unseal(self, state, plain):
+        _refuse_mix(state, self.version)
         if state.open:
             raise IntegrityError(
                 "Legacy chunk found inside an authenticated stream: "
                 "the file was modified (downgrade attempt)")
+        state.versions.add(self.version)
         return plain
 
     def needs_final(self, state, new_file):
@@ -177,12 +203,14 @@ class V1ChunkFormat(ChunkFormat):
         plain = self.HEADER.pack(self.version, state.stream_id, state.counter, flags) + data
         state.counter += 1
         if final:
+            state.streams += 1
             state.reset()
         return plain
 
     def unseal(self, state, plain):
         if len(plain) < self.HEADER.size:
             raise IntegrityError("Chunk too short to hold its header")
+        _refuse_mix(state, self.version)
         version, stream_id, counter, flags = self.HEADER.unpack_from(plain)
         if version != self.version:
             # The version of the (unauthenticated) chunk header was changed
@@ -204,7 +232,9 @@ class V1ChunkFormat(ChunkFormat):
                     f"Unexpected chunk number {counter} (expected {state.counter}): "
                     "chunks were removed, duplicated or reordered")
         state.counter += 1
+        state.versions.add(self.version)
         if flags & self.FLAG_FINAL:
+            state.streams += 1
             state.reset()
         return plain[self.HEADER.size:]
 
@@ -218,3 +248,115 @@ class V1ChunkFormat(ChunkFormat):
         if version != self.version:
             raise IntegrityError("Chunk format version does not match the authenticated one")
         return bool(flags & self.FLAG_FINAL)
+
+
+@register_chunk_format
+class V2ChunkFormat(ChunkFormat):
+    """Version 2: version 1, plus the chain of the streams (appended sessions).
+
+    Every chunk holds the number of its stream in the file, and the first chunk of a
+    stream holds the identifier of the previous one (zeros for the first). Streams can
+    not be removed from the start or the middle, reordered, replayed or taken from
+    another file. Removing the *last* streams leaves a valid, older file: only
+    something kept outside the file can detect it (``anchor``). The first chunk
+    and every other one of a file bound to a context also hold a digest of it.
+    """
+
+    version = 2
+    HEADER = struct.Struct("<B16sQBQ")
+    STREAM_ID_SIZE = 16
+    FLAG_FINAL = 0x01
+    FLAG_CONTEXT = 0x02  # a digest of the context follows the header
+    CONTEXT_SIZE = 16
+    KNOWN_FLAGS = FLAG_FINAL | FLAG_CONTEXT
+
+    def seal(self, state, data, final=False):
+        if not state.open:
+            state.open = True
+            state.stream_id = os.urandom(self.STREAM_ID_SIZE)
+            state.counter = 0
+        link = state.previous_id if state.counter == 0 else b''
+        flags = self.FLAG_FINAL if final else 0
+        context = state.context or b''
+        if context:
+            flags |= self.FLAG_CONTEXT
+        plain = self.HEADER.pack(self.version, state.stream_id, state.counter, flags,
+            state.streams) + context + link + data
+        state.counter += 1
+        if final:
+            state.streams += 1
+            state.previous_id = state.stream_id
+            state.reset()
+        return plain
+
+    def _parse(self, plain):
+        if len(plain) < self.HEADER.size:
+            raise IntegrityError("Chunk too short to hold its header")
+        version, stream_id, counter, flags, stream = self.HEADER.unpack_from(plain)
+        if version != self.version:
+            raise IntegrityError("Chunk format version does not match the authenticated one")
+        if flags & ~self.KNOWN_FLAGS:
+            raise UnsupportedVersionError(f"Unknown chunk flags {flags:#x}: file written by a newer release")
+        return stream_id, counter, flags, stream
+
+    def _check_context(self, state, plain):
+        """Return where the data (or the link) starts, after checking the context."""
+        start = self.HEADER.size
+        bound = plain[25] & self.FLAG_CONTEXT
+        if bound and state.context is None:
+            raise IntegrityError("This file is bound to a context: give it (context=...)")
+        if not bound and state.context is not None:
+            raise IntegrityError("A context was given but this file is not bound to one")
+        if bound:
+            if not hmac.compare_digest(plain[start:start + self.CONTEXT_SIZE], state.context):
+                raise IntegrityError("Wrong context: this is not the expected file")
+            start += self.CONTEXT_SIZE
+        return start
+
+    def unseal(self, state, plain):
+        _refuse_mix(state, self.version)
+        stream_id, counter, flags, stream = self._parse(plain)
+        start = self._check_context(state, plain)
+        if not state.open:
+            if counter != 0:
+                raise IntegrityError(f"Stream starts at chunk {counter} instead of 0: chunks were removed")
+            link = plain[start:start + self.STREAM_ID_SIZE]
+            start += self.STREAM_ID_SIZE
+            if stream != state.streams or link != state.previous_id:
+                raise IntegrityError(f"Unexpected stream number {stream} (expected {state.streams}) "
+                    "or wrong link: appended streams were removed, duplicated, reordered or "
+                    "taken from another file")
+            state.open = True
+            state.stream_id = stream_id
+            state.counter = 0
+        elif stream_id != state.stream_id or stream != state.streams:
+            raise IntegrityError("Chunk belongs to another stream (chunk spliced from another file?)")
+        elif counter != state.counter:
+            raise IntegrityError(f"Unexpected chunk number {counter} (expected {state.counter}): "
+                "chunks were removed, duplicated or reordered")
+        state.counter += 1
+        state.versions.add(self.version)
+        if flags & self.FLAG_FINAL:
+            if state.anchor and state.anchor[0] == state.streams + 1 and state.anchor[1] != stream_id:
+                raise IntegrityError("The file does not match the anchor: it was replaced, "
+                    "or sessions were removed and others appended")
+            state.streams += 1
+            state.previous_id = stream_id
+            state.reset()
+        return plain[start:]
+
+    def needs_final(self, state, new_file):
+        return state.open or new_file
+
+    def resume(self, state, plain):
+        stream_id, _counter, _flags, stream = self._parse(plain)
+        self._check_context(state, plain)
+        if state.anchor:
+            count, expected = state.anchor
+            if stream + 1 < count or (stream + 1 == count and stream_id != expected):
+                raise IntegrityError("The file does not match the anchor: not appending")
+        state.streams = stream + 1
+        state.previous_id = stream_id
+
+    def is_final(self, plain):
+        return bool(self._parse(plain)[2] & self.FLAG_FINAL)

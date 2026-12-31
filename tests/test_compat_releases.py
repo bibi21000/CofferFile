@@ -59,7 +59,7 @@ def test_golden_file_has_the_format_and_suite_of_its_release(golden):
     info = read_format_info(path)
     assert info.format_versions == (1,)
     assert info.suite_versions == (SUITE[release],)
-    assert info.is_current and not info.has_legacy
+    assert not info.has_legacy and not info.is_current  # 3.0 writes format 2
 
 
 def test_golden_file_passes_the_strict_mode(golden):
@@ -86,7 +86,7 @@ def test_appending_to_a_1x_file_mixes_suites(module, tmp_path):
     shutil.copy(lc.fixture_path(module, "plain", "multi", "release_1x"), path)
     kw = {lc.KEY_ARG[module]: lc.key_for(module)}
     pkg = importlib.import_module(lc.PACKAGE[module])
-    with pkg.open(path, "ab", **kw) as f:
+    with pkg.open(path, "ab", format_version=1, **kw) as f:
         f.write(b"+appended by 2.0")
     with pkg.open(path, "rb", **kw) as f:
         assert f.read() == lc.expected_bytes("plain", "multi") + b"+appended by 2.0"
@@ -123,4 +123,4 @@ def test_a_golden_suite_1_file_with_a_modified_header_is_refused(words, tmp_path
         forged = tmp_path / f"{module}.bin"
         forged.write_bytes(_rewrite_words(src.read_bytes(), **words))
         with pytest.raises((AuthenticationError, UnsupportedVersionError)):
-            _read(module, "plain", forged)
+            _read(module, "plain", forged, allow_legacy=True)

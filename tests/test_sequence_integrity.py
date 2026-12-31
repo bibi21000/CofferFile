@@ -123,7 +123,8 @@ def test_legacy_chunk_inside_a_current_stream_is_refused(cipher, sample_data):
     chunks = split_chunks(cipher.encrypt(sample_data))
     bad = bytearray(chunks[1])
     bad[4:8] = struct.pack("<I", 0)
-    assert _is_rejected(cipher, b"".join([chunks[0], bytes(bad)] + chunks[2:]))
+    assert _is_rejected(cipher, b"".join([chunks[0], bytes(bad)] + chunks[2:]),
+        allow_legacy=True)
 
 
 def test_several_streams_in_append_mode(cipher, tmp_path):

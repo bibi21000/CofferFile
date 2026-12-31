@@ -33,16 +33,16 @@ def drain(cryptor, data, piece=64 * 1024):
 # ------------------------------------------------------------- announced size
 
 def test_announced_size_above_limit_is_refused_immediately():
-    c = Cryptor()
+    c = Cryptor(allow_legacy=True)
     with pytest.raises(ValueError, match="too large"):
         c.decrypt(header(0xFFFFFFFF) + b"x" * 100)
 
 
 def test_announced_size_limit_is_configurable():
-    c = Cryptor(max_chunk_size=1000)
+    c = Cryptor(allow_legacy=True, max_chunk_size=1000)
     with pytest.raises(ValueError, match="too large"):
         c.decrypt(header(1001))
-    assert Cryptor(max_chunk_size=1000).decrypt(header(10) + b"0123456789") == b"0123456789"
+    assert Cryptor(allow_legacy=True, max_chunk_size=1000).decrypt(header(10) + b"0123456789") == b"0123456789"
 
 
 def test_hostile_header_through_the_public_api_is_fast_and_light(cipher):
@@ -66,14 +66,14 @@ def test_large_legit_chunk_is_reassembled_in_linear_time():
     payload = os.urandom(size)
     stream = header(size) + payload
     start = time.monotonic()
-    out = drain(Cryptor(), stream)
+    out = drain(Cryptor(allow_legacy=True), stream)
     elapsed = time.monotonic() - start
     assert out == payload
     assert elapsed < 3, f"reassembly too slow ({elapsed:.1f}s) : quadratic again ?"
 
 
 def test_incomplete_chunk_waits_for_more_data():
-    c = Cryptor()
+    c = Cryptor(allow_legacy=True)
     stream = header(10) + b"0123456789"
     assert c.decrypt(stream[:3]) == b""          # header incomplete
     assert c.needs_input
@@ -86,17 +86,17 @@ def test_incomplete_chunk_waits_for_more_data():
 def test_framing_whatever_the_read_size(piece):
     chunks = [os.urandom(n) for n in (1, 50, 0, 3, 200)]
     stream = b"".join(header(len(c)) + c for c in chunks)
-    assert drain(Cryptor(), stream, piece=piece) == b"".join(chunks)
+    assert drain(Cryptor(allow_legacy=True), stream, piece=piece) == b"".join(chunks)
 
 
 def test_many_zero_size_chunks_terminate():
     start = time.monotonic()
-    assert drain(Cryptor(), header(0) * 50_000) == b""
+    assert drain(Cryptor(allow_legacy=True), header(0) * 50_000) == b""
     assert time.monotonic() - start < 3
 
 
 def test_size_argument_limits_output_without_losing_data():
-    c = Cryptor()
+    c = Cryptor(allow_legacy=True)
     stream = header(100) + b"x" * 100
     first = c.decrypt(stream, 30)
     assert len(first) == 30

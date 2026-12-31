@@ -1,5 +1,5 @@
 """Finding v2-C-12: having a ``tarfile`` extraction filter is not enough, the filters
-are bypassable before 3.10.22, 3.11.17, 3.12.15, 3.13.16 and 3.14.9, and on every 3.9
+are bypassable before 3.11.17, 3.12.15, 3.13.16 and 3.14.9, and on every 3.9 and 3.10
 (audit v8-C-4). Extracting on such a Python warns (``UnpatchedTarfileWarning``)."""
 import importlib
 import io
@@ -14,7 +14,7 @@ from cofferfile import UnpatchedTarfileWarning, _tarfile_filters_are_patched
 
 @pytest.mark.parametrize("version, patched", [
     ((3, 8, 20), False), ((3, 9, 23), False), ((3, 9, 99), False),
-    ((3, 10, 21), False), ((3, 10, 22), True),
+    ((3, 10, 22), False),  # 3.10 is not supported any more
     ((3, 11, 16), False), ((3, 11, 17), True),
     ((3, 12, 14), False), ((3, 12, 15), True),
     ((3, 13, 15), False), ((3, 13, 16), True),

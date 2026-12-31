@@ -33,7 +33,7 @@ def _roundtrip(writer, reader, data=b"hello versions" * 100):
 # --------------------------------------------------------- format registry
 
 def test_builtin_formats():
-    assert sorted(CHUNK_FORMATS) == [0, 1]
+    assert sorted(CHUNK_FORMATS) == [0, 1, 2]
     assert FORMAT_LEGACY == 0
     assert CURRENT_FORMAT_VERSION == max(CHUNK_FORMATS)
     assert cofferfile.CURRENT_FORMAT_VERSION == CURRENT_FORMAT_VERSION
@@ -56,33 +56,33 @@ def test_unknown_format_is_refused():
 
 def test_a_new_format_can_be_registered_and_old_ones_stay_readable(restore_registry):
     @register_chunk_format
-    class Fake2(ChunkFormat):
-        version = 2
+    class Fake3(ChunkFormat):
+        version = 3
 
         def seal(self, state, data, final=False):
             state.counter += 1
-            return b"V2:" + data
+            return b"V3:" + data
 
         def unseal(self, state, plain):
-            assert plain.startswith(b"V2:")
+            assert plain.startswith(b"V3:")
             return plain[3:]
 
         def needs_final(self, state, new_file):
             return False
 
     # written with the new format...
-    writer, reader = Cryptor(format_version=2), Cryptor()
+    writer, reader = Cryptor(format_version=3), Cryptor()
     blob, out = _roundtrip(writer, reader)
     assert out == b"hello versions" * 100
-    assert blob[4:8] == (2).to_bytes(4, "little")
+    assert blob[4:8] == (3).to_bytes(4, "little")
     # ... the same reader still reads formats 0 and 1
     for version in (0, 1):
-        _, out = _roundtrip(Cryptor(format_version=version), Cryptor())
+        _, out = _roundtrip(Cryptor(format_version=version), Cryptor(allow_legacy=True))
         assert out == b"hello versions" * 100
     # and a mix in the same stream of bytes
-    mixed = (Cryptor(format_version=0).crypt(b"A") + Cryptor(format_version=2).crypt(b"B")
+    mixed = (Cryptor(format_version=0).crypt(b"A") + Cryptor(format_version=3).crypt(b"B")
         + Cryptor(format_version=1).crypt(b"C") + Cryptor(format_version=1).finish(new_file=True))
-    reader = Cryptor()
+    reader = Cryptor(allow_legacy=True)
     # (the second v1 writer is another stream: its end marker is chunk 0, final)
     with pytest.raises(cofferfile.IntegrityError):
         reader.decrypt(mixed)

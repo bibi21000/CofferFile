@@ -13,7 +13,9 @@ reports by the engine's finding IDs (`F-n` for report v1.0, `v2-C-n` for report 
 
 | Report | Date | Auditor | Agent / version |
 |---|---|---|---|
-| **v8.0** (below, first) | 2026-12-27 | Claude (Anthropic) | Claude Sonnet 5.6 (`claude-sonnet-5-6`) |
+| **v10.0** (below, first) | 2026-12-31 | Claude (Anthropic) | Claude Sonnet 5.6 (`claude-sonnet-5-6`) |
+| **v9.0** | 2026-12-30 | Claude (Anthropic) | Claude Sonnet 5.6 (`claude-sonnet-5-6`) |
+| **v8.0** | 2026-12-27 | Claude (Anthropic) | Claude Sonnet 5.6 (`claude-sonnet-5-6`) |
 | **v7.0** | 2026-12-26 | OpenAI | GPT-6 (ChatGPT) *(modified 2026-12-27 — Claude (Anthropic), Claude Sonnet 5.6)* |
 | v6.0 | 2026-12-19 | Claude (Anthropic) | Claude Code — Claude Sonnet 5.5 (`claude-sonnet-5-5`) |
 | v5 | — | not archived here | cited by `CHANGELOG.md` and the tests as findings `v5-2`, `v5-4`; if archived, it belongs between v6.0 and v4.0 |
@@ -21,6 +23,101 @@ reports by the engine's finding IDs (`F-n` for report v1.0, `v2-C-n` for report 
 | v3.0 | 2026-12-12 | OpenAI | GPT-6 (ChatGPT) |
 | v2.0 | 2026-12-12 | Claude (Anthropic) | Claude Sonnet 5.5 |
 | v1.0 | 2026-12-12 | Vibe Code (Mistral AI) | zai-glm-5-3-flash-vibe-free |
+
+---
+
+## Report v10.0 — 2026-12-31 — Claude (Anthropic), Claude Sonnet 5.6
+
+| Field | Value |
+|---|---|
+| **Date** | 2026-12-31 |
+| **Agent / model version** | Claude Sonnet 5.6 (`claude-sonnet-5-6`) |
+| **Scope** | Design and implementation of the breaking changes for 3.0, on top of v9.0 |
+| **Limitations** | The author of the change reviews it: format 2 and the lock need an independent review. Linux only, Windows not run; no concurrency stress test; benchmarks and PyCoffer tests not run |
+
+| Finding | State |
+|---|---|
+| v2-C-4, v8-C-14 streams removed, reordered, replayed | **Closed** by format 2, except the removal of the *last* streams and the rollback of a whole file (no self-contained format can see them; `min_streams` is a partial guard) |
+| v4-C-1 legacy accepted by default | **Closed** in the engine; the cipher packages still pass `allow_legacy=True` |
+| v6-C-12 caller's file object closed | **Closed** |
+| v2-C-8 `nofollow` | On by default for writing; same remark for the cipher packages |
+| v6-C-13 no KDF cost ceiling | **Closed** |
+| v2-C-9, F-9 concurrent appenders, check then open | **Closed** with `flock` where available; open on Windows |
+| v6-C-15 Python 3.9 / 3.10 | Open, maintainer's decision |
+| Format 1 files can still be substituted for format 2 files of the same key | Closed when `context` or `anchor` is given; open otherwise |
+
+**Addendum (same date), at the maintainer's request:** `anchor` (replaces the unreleased `min_streams`),
+`context`, Python >= 3.11, the `cofferf` tool, and the zstd / tar / header-copy code moved from the cipher
+packages into the engine. One data-loss regression was introduced and fixed while moving it (an interrupted
+zstd `close()` committed a partial file; `tinkfile` had the guard), now pinned by a test. Engine suite with
+the four 3.0 packages: 2497 passed, 22 skipped on CPython 3.12. The packages' own suites still pin 2.x
+behaviours and are **not yet adapted**.
+
+Verification before the addendum: engine suite 2381 passed, 22 skipped on CPython 3.9, 3.12 and 3.14. Existing tests
+were changed where they pinned a behaviour that 3.0 breaks. The wrapper packages (GitHub `main`,
+2.1.0, pin `cofferfile<3`, run here with that pin bypassed) fail as expected: `aesfile` 19,
+`fernetfile` 83, `naclfile` 17, `tinkfile` 14 tests; the causes seen are the longer chunk header,
+format 2, the chain, the lock, the file object left open and strict XPASS. Each needs a release.
+
+---
+
+## Report v9.0 — 2026-12-30 — Claude (Anthropic), Claude Sonnet 5.6
+
+| Field | Value |
+|---|---|
+| **Report version** | 9.0 — remediation of the findings left open, on 2.1.0 |
+| **Date** | 2026-12-30 |
+| **Agent** | Claude (Anthropic), claude.ai chat with code execution |
+| **Agent / model version** | Claude Sonnet 5.6 (`claude-sonnet-5-6`) |
+| **Baseline** | `cofferfile` 2.1.0, source from the maintainer's `srccofferfile.zip` |
+| **Scope** | Open findings of earlier reports and engine findings of the AesFile audit. Not a new full audit |
+| **Limitations** | AI-assisted, Linux only; benchmarks and PyCoffer tests not run; no concurrent race exploited |
+
+### Fixed
+
+| ID | Severity | Finding |
+|---|---|---|
+| v9-C-1 | Low | A reader rebuilds its cryptor from the caller's mutable key |
+| v9-C-2 | Low | A huge `write_buffer_size` empties the file, then fails |
+| v9-C-3 | Info | `repr()` of a closed file is garbled |
+| v9-C-4 | Low | An exception in a tar `with` block leaves the file open |
+| v9-C-5 | Low | `ZstdTarFile` mode `'a'` creates an empty file, then fails |
+| v6-C-11 | Low | No `zstd` extra |
+| v6-C-13 | Info | `profile=2.0` accepted (there is still no cost ceiling) |
+| v6-C-14 | Info | Reader errors not sticky |
+| v8-C-9 | Info | No floor on `key_len` |
+| v8-C-11 | Info | Rewind to offset 0 instead of the start of the data |
+| v8-C-13 | Info | Junk mode strings accepted with a file object |
+
+v6-C-3 (`make release-check` ignores a dirty tree) and v6-C-4 (publication actions not pinned) are
+fixed by a separate patch of `Makefile` and `.github/`, which were not in the archive (read from GitHub
+`main`). v6-C-2 is already fixed there. v6-C-1 is closed: `aesfile`, `fernetfile`, `naclfile` and
+`tinkfile` 2.1.0 from PyPI all write cipher suite 1 (checked).
+
+### Left open
+
+| Finding | Reason |
+|---|---|
+| Whole streams can be removed, reordered, replayed (v2-C-4, v8-C-14) | Needs a new file format |
+| `allow_legacy=True` by default (v4-C-1) | Breaking change, for a major release |
+| `close()` closes the caller's file object (v6-C-12) | Breaking change |
+| Python 3.9 and 3.10 end of life (v6-C-15) | Support policy, maintainer's decision |
+| No ceiling on the KDF cost (v6-C-13), `nofollow=False` (v2-C-8), append TOCTOU (F-9) | Design choices |
+| tar `'a'` through the classes of the wrapper packages | Belongs to each wrapper; `tinkfile` implements it |
+
+### Verification
+
+| Check | Result |
+|---|---|
+| Engine suite before (3.12, without benchmarks and PyCoffer) | 2319 passed, 22 skipped |
+| `tests/test_audit_v9_fixes.py` on the original code | 23 failed, 3 passed |
+| Engine suite after, CPython 3.9, 3.12 and 3.14 (same exclusions) | 2345 passed, 22 skipped on each |
+| `fernetfile`, `naclfile`, `tinkfile` suites (GitHub `main`, 2.1.0), CPython 3.12 | 687 passed, 2 skipped; 579 passed, 2 xfailed; 370 passed |
+| `aesfile` suite (GitHub `main`, 2.1.0), CPython 3.12 | 681 passed, 1 skipped, 2 xfailed, and 4 strict XPASS reported as failures: its tests pinning B-L-1, B-L-4 (two) and B-L-6 |
+| `ruff check cofferfile`, `bandit -r cofferfile` | no finding |
+
+**For `aesfile`:** when this engine is released, remove those `xfail` markers and raise its
+`cofferfile` floor to that release.
 
 ---
 

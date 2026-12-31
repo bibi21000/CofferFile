@@ -49,6 +49,8 @@ class KdfProfiles:
         if isinstance(profile, bool):
             # True == 1 and False == 0 would silently select profile 1 or 0 (finding v6-C-13)
             raise TypeError(f"A KDF profile is an integer, not a boolean: {profile!r}")
+        if isinstance(profile, float) and profile in self._profiles:
+            raise TypeError(f"A KDF profile is an integer, not a float: {profile!r}")  # 2.0 == 2
         try:
             params = dict(self._profiles[profile])
         except (KeyError, TypeError):

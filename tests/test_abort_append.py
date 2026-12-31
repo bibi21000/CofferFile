@@ -185,11 +185,13 @@ def test_append_to_file_cut_inside_a_chunk_is_refused(cipher, tmp_path):
 
 def test_verify_append_false_restores_old_behaviour(cipher, tmp_path):
     path = str(tmp_path / "a.bin")
-    with pytest.raises(RuntimeError), _open(cipher, path, "wb") as f:
+    with pytest.raises(RuntimeError), _open(cipher, path, "wb", format_version=1) as f:
         f.write(DATA)
         raise RuntimeError("crash")
-    with _open(cipher, path, "ab", verify_append=False) as f:
-        f.write(b"more")      # accepted, as before
+    with _open(cipher, path, "ab", verify_append=False, format_version=1) as f:
+        f.write(b"more")      # accepted, as before (format 1)
+    with pytest.raises(ValueError, match="format 2"):
+        _open(cipher, path, "ab", verify_append=False)
 
 
 @pytest.mark.parametrize("existing", [False, True])
@@ -228,10 +230,11 @@ def test_append_on_file_object_unsealed_is_refused(cipher):
 def test_append_skips_check_on_unreadable_file_object(cipher, tmp_path):
     """An object that can not be read back can not be checked: old behaviour."""
     path = str(tmp_path / "a.bin")
-    with _open(cipher, path, "wb") as f:
+    with _open(cipher, path, "wb", format_version=1) as f:
         f.write(b"one")
     with open(path, "ab") as raw:            # opened write-only  # noqa: SIM117
-        with _open_t(raw, "ab", cryptor=cipher.name, **cipher.key_kw) as f:
+        with _open_t(raw, "ab", cryptor=cipher.name,
+                format_version=1, **cipher.key_kw) as f:
             f.write(b"two")
     assert _read(cipher, path) == b"onetwo"
 

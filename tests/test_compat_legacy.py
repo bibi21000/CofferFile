@@ -73,7 +73,7 @@ def _write(module, layer, path, content, **options):
 
 def test_legacy_file_is_still_readable(golden):
     module, layer, case, path = golden
-    assert _read(module, layer, path) == _expected(layer, case)
+    assert _read(module, layer, path, allow_legacy=True) == _expected(layer, case)
 
 
 def test_legacy_file_is_reported_as_legacy(golden):
@@ -86,14 +86,15 @@ def test_legacy_file_is_reported_as_legacy(golden):
 
 
 def test_legacy_file_can_be_refused(golden):
+    """Since 3.0 it is, without any option."""
     module, layer, _, path = golden
     with pytest.raises(LegacyFormatError):
-        _read(module, layer, path, allow_legacy=False)
+        _read(module, layer, path)
 
 
 def test_rewriting_gives_the_current_format(golden, tmp_path):
     module, layer, case, path = golden
-    content = _read(module, layer, path)
+    content = _read(module, layer, path, allow_legacy=True)
     new = tmp_path / "rewritten.bin"
     _write(module, layer, new, content)
     info = read_format_info(new)
@@ -125,13 +126,13 @@ def test_current_files_can_not_be_read_as_legacy_by_a_downgrade(golden, tmp_path
         # header is authenticated: the downgrade fails instead of skipping the checks
         with pytest.raises(LegacyFormatError):
             _read(module, layer, new, allow_legacy=False)
-        with pytest.raises(cofferfile.AuthenticationError):
-            _read(module, layer, new)
+        with pytest.raises((cofferfile.AuthenticationError, cofferfile.IntegrityError)):
+            _read(module, layer, new, allow_legacy=True)
         return
     with pytest.raises(LegacyFormatError):
         _read(module, layer, new, allow_legacy=False)
     # permissive mode: not an error, but the data is visibly corrupted
-    assert _read(module, layer, new) != _expected(layer, case)
+    assert _read(module, layer, new, allow_legacy=True) != _expected(layer, case)
 
 
 @pytest.mark.parametrize("module", lc.MODULES)
@@ -141,13 +142,13 @@ def test_appending_to_a_legacy_file_mixes_formats(module, tmp_path):
     shutil.copy(lc.fixture_path(module, "plain", "multi"), path)
     kw = {lc.KEY_ARG[module]: lc.key_for(module)}
     pkg = importlib.import_module(lc.PACKAGE[module])
-    with pkg.open(path, "ab", **kw) as f:
+    with pkg.open(path, "ab", format_version=1, allow_legacy=True, **kw) as f:
         f.write(b"+appended with the current format")
-    with pkg.open(path, "rb", **kw) as f:
+    with pkg.open(path, "rb", allow_legacy=True, **kw) as f:
         assert f.read() == lc.expected_bytes("plain", "multi") + b"+appended with the current format"
     assert read_format_info(path).format_versions == (0, 1)
     with pytest.raises(LegacyFormatError):
-        with pkg.open(path, "rb", allow_legacy=False, **kw) as f:
+        with pkg.open(path, "rb", **kw) as f:
             f.read()
 
 
@@ -165,7 +166,7 @@ def test_legacy_format_can_still_be_written_on_request(module, tmp_path):
     info = read_format_info(path)
     assert info.format_versions == (0,)
     assert info.chunks == 5          # 5000 bytes / 1024, no extra end chunk
-    with pkg.open(path, "rb", **kw) as f:
+    with pkg.open(path, "rb", allow_legacy=True, **kw) as f:
         assert f.read() == data
 
 

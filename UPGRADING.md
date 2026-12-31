@@ -36,6 +36,76 @@ The bytes are described in [FORMAT.md](FORMAT.md).
 | **1.0.x** (`cofferfile`, `fernetfile`, `naclfile`, `tinkfile` 1.0.x or `aesfile` 1.0.0) | [Upgrading from 1.0.x to 2.0](#upgrading-from-10x-to-20) |
 | a release **before 1.0** (files without format versions) | [Upgrading from a release before 1.0](#upgrading-from-a-release-before-10), then the 1.0.x section above it: 2.0 is where you end up |
 
+### Upgrading from 2.x (or 1.x) to 3.0
+
+**What stays compatible:** 3.0 reads the files written by 1.x and 2.x (format 1) with the same keys and
+the same KDF profiles, with no option. Files from before 1.0 need `allow_legacy=True`.
+**What does not:** 1.x and 2.x can not read what 3.0 writes.
+
+#### Procedure
+
+1. Python 3.11 or later.
+2. Upgrade `cofferfile` **and** `aesfile` / `fernetfile` / `naclfile` / `tinkfile` to 3.0 together.
+3. Deploy every reader before the first writer. During a rolling upgrade write with `format_version=1`.
+4. Convert the files you keep (optional, see below), then record their anchors.
+
+#### Converting files: `cofferf`
+
+```bash
+cofferf info *.enc                                             # no key needed
+cofferf convert --cipher aes --key-file my.key --dry-run *.enc # can they all be read?
+cofferf convert --cipher aes --key-file my.key --backup *.enc
+```
+
+The key is read from a file or from an environment variable (`--key-env NAME`, base64 for `aes` and
+`nacl`), never from the command line. A file is replaced only once it was fully read and authenticated.
+`--context TEXT` binds the result, `--allow-legacy` accepts files from before 1.0 (check their origin:
+nothing protects the order of their chunks), `--backup` keeps `FILE.bak`. Appended sessions become one:
+their order **at the time of the conversion** is what gets protected. Zstd and tar files are converted the
+same way (only the encryption layer is rewritten). The new file has a new owner if someone else runs the
+tool; symbolic links are refused.
+
+#### What may show
+
+| Change | What to do |
+|---|---|
+| Chunk format 2 is written | To append to a 1.x/2.x file, convert it or pass `format_version=1` |
+| `'a'` must read the file (format 2) | No write-only file object, pipe or device; no `verify_append=False` on a non-empty file |
+| `cat a b` of two files is refused | Append with `'a'` |
+| A second appender raises `BlockingIOError` (POSIX) | Retry, or serialise the writers |
+| `allow_legacy` is `False` | Convert legacy files |
+| `close()` leaves your `fileobj` open (and flushes it) | Close it yourself |
+| `nofollow` is on for `'w'`, `'a'`, `'x'` (not with `atomic=True`) | `nofollow=False` to write through a link |
+| `derive()` refuses `128*N*r*p` above 2 GiB, and `key_len` below 16 | Raise `MAX_KDF_COST` in a subclass; `allow_weak=True` |
+| After a read error, later reads raise `IntegrityError` | `seek()` back or reopen |
+| Junk `mode` strings, `profile=2.0` | `ValueError`, `TypeError` |
+| A backward `seek()` returns where the file object was at opening | `seek(0)` a `BytesIO` before reading it |
+| `ZstdTarFile(..., "a")` raises `io.UnsupportedOperation` | It never worked |
+| Tar `'a'` of the cipher packages now works: it rewrites the archive | Room for a second copy |
+
+#### New: anchor and context
+
+```python
+with aesfile.open(path, "wb", aes_key=key, context="ledger:2026") as f:
+    f.write(data)
+anchor = f.anchor                     # keep it somewhere else
+
+with aesfile.open(path, "rb", aes_key=key, context="ledger:2026", anchor=anchor) as f:
+    data = f.read()
+```
+
+* `context` binds a file to a name or an identifier: swapped files are refused. It must be given to
+  every later read and append. It is not stored in clear and can not be recovered if lost.
+* `anchor` detects removed sessions, even followed by new ones, and a replaced file. Sessions appended
+  after the anchor are accepted: refresh it after each write. It can not detect the removal of what was
+  appended after it.
+
+#### For authors of cipher packages
+
+Subclass `cofferfile.zstd.ZstdCofferFile` and `cofferfile.tar.TarCofferFile` rather than copying the
+layers, set `key_args` on your `EncryptFile`, and use `cofferfile.HeaderCopyCryptor` for a cipher without
+associated data.
+
 ### Upgrading from 2.0.2 to 2.1.0
 
 Nothing to migrate: files and keys are unchanged. What may show:

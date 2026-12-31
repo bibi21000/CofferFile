@@ -205,7 +205,7 @@ def test_bz2_crypt(random_path, random_name, buff_size, file_size):
     datau = b''
     # Authenticated inner header of each chunk (format version 1) :
     # version, stream id, chunk counter, flags (1 = end of stream)
-    inner = struct.Struct('<B16sQB')
+    inner = struct.Struct('<B16sQBQ')
     counter = 0
     final = False
     while True:
@@ -222,12 +222,14 @@ def test_bz2_crypt(random_path, random_name, buff_size, file_size):
         assert plain[:cofferfile.META_SIZE] == cofferfile.Cryptor.header_aad(
             cofferfile.CURRENT_FORMAT_VERSION, 1)
         plain = plain[cofferfile.META_SIZE:]
-        version, _, number, flags = inner.unpack_from(plain)
+        version, _, number, flags, stream = inner.unpack_from(plain)
+        assert stream == 0
+        start = inner.size + (16 if number == 0 else 0)  # link to the previous stream
         assert version == cofferfile.CURRENT_FORMAT_VERSION
         assert number == counter
         counter += 1
         final = bool(flags & 1)
-        datau += plain[inner.size:]
+        datau += plain[start:]
     assert final, "the stream must end with the end-of-stream chunk"
     assert data == datau
     with FernetBz2File(dataf, "rb", fernet_key=key) as ff:

@@ -75,11 +75,11 @@ def test_verify_tail_refuses_a_chunk_bigger_than_max_chunk_size():
 
 def test_verify_tail_refuses_a_legacy_chunk_when_legacy_is_not_allowed():
     blob = make_blob(format_version=FORMAT_LEGACY)
-    # allowed by default...
-    assert IdentityCryptor().verify_tail(io.BytesIO(blob)) >= 1
-    # ...refused on demand
+    # allowed on demand...
+    assert IdentityCryptor(allow_legacy=True, format_version=FORMAT_LEGACY).verify_tail(io.BytesIO(blob)) >= 1
+    # ...refused by default
     with pytest.raises(LegacyFormatError):
-        IdentityCryptor(allow_legacy=False).verify_tail(io.BytesIO(blob))
+        IdentityCryptor().verify_tail(io.BytesIO(blob))
 
 
 def test_verify_tail_refuses_a_payload_shorter_than_announced():
@@ -94,7 +94,7 @@ def test_verify_tail_header_is_read_with_the_structure_of_the_format():
     """Sanity check of the helper used above: a hand-made header is parsed."""
     head = META_STRUCT.pack(4, FORMAT_LEGACY, 0, 0, 0, 0, 0, 0)
     assert len(head) == META_SIZE
-    assert IdentityCryptor().verify_tail(io.BytesIO(head + b"abcd")) == 1
+    assert IdentityCryptor(allow_legacy=True, format_version=FORMAT_LEGACY).verify_tail(io.BytesIO(head + b"abcd")) == 1
 
 
 # ------------------------------------------------------------------- modes
@@ -122,13 +122,13 @@ def test_append_to_a_character_device_is_not_inspected():
     """Not a regular file: ``_prepare_append`` does not try to read it."""
     if not os.path.exists(os.devnull) or not stat.S_ISCHR(os.stat(os.devnull).st_mode):
         pytest.skip("no character device")
-    with IdentityFile(os.devnull, "ab") as f:
+    with IdentityFile(os.devnull, "ab", format_version=1) as f:
         f.write(b"gone")
 
 
 def test_append_to_a_file_which_cannot_be_read_is_not_inspected(tmp_path, monkeypatch):
     path = tmp_path / "wo.bin"
-    path.write_bytes(make_blob(b"first"))
+    path.write_bytes(make_blob(b"first", format_version=1))
     real = IdentityFile._open_file
 
     def fake(filename, mode, *args, **kwargs):
@@ -137,7 +137,7 @@ def test_append_to_a_file_which_cannot_be_read_is_not_inspected(tmp_path, monkey
         return real(filename, mode, *args, **kwargs)
 
     monkeypatch.setattr(IdentityFile, "_open_file", staticmethod(fake))
-    with IdentityFile(path, "ab") as f:
+    with IdentityFile(path, "ab", format_version=1) as f:
         f.write(b"second")
     monkeypatch.undo()
     with IdentityFile(path, "rb") as f:
@@ -170,7 +170,7 @@ class _ClosedLikeSink(_Sink):
 @pytest.mark.parametrize("sink_cls", [_Sink, _ClosedLikeSink])
 def test_append_to_an_object_whose_state_cannot_be_told(sink_cls):
     sink = sink_cls()
-    with IdentityFile(fileobj=sink, mode="ab") as f:
+    with IdentityFile(fileobj=sink, mode="ab", format_version=1) as f:
         f.write(b"data")
     assert len(sink.data) > 0
 
@@ -299,13 +299,13 @@ class _FalsyBytesIO(io.BytesIO):
 
 
 def test_close_with_a_file_object_which_is_false_still_writes_everything():
-    """A falsy file object is closed like any other (audit v8-C-10), and the data
+    """A falsy file object is handled like any other (audit v8-C-10), and the data
     and the end-of-stream marker are written."""
     buf = _FalsyBytesIO()
     f = IdentityFile(fileobj=buf, mode="wb")
     f.write(b"payload")
     f.close()
-    assert f.closed and buf.was_closed
+    assert f.closed and not buf.closed
     buf.seek(0)
     with IdentityFile(fileobj=buf, mode="rb") as r:
         assert r.read() == b"payload"

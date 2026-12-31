@@ -8,10 +8,14 @@ __author__ = 'bibi21000 aka Sébastien GALLET'
 __email__ = 'bibi21000@gmail.com'
 
 import builtins
+import contextlib
 import errno
+import hashlib
+import hmac
 import io
 import logging
 import os
+import re
 import secrets
 import stat
 import struct
@@ -19,6 +23,11 @@ import sys
 import tarfile
 import unicodedata
 import warnings
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
 from typing import NamedTuple
 
 from cofferfile.decorator import reify
@@ -41,10 +50,26 @@ from cofferfile.formats import (
 )
 from cofferfile.kdf import KdfProfiles
 
-__all__ = ["AbortOnErrorMixin", "AuthenticationError", "CofferError", "Cryptor", "EncryptFile",
-    "FormatInfo", "IntegrityError", "KdfProfiles", "LegacyFormatError", "SafeExtractionMixin",
-    "TruncatedError", "UnpatchedTarfileWarning", "UnsafeExtractionError", "UnsupportedVersionError",
-    "_open_cls", "_open_t", "read_format_info"]
+__all__ = [
+    "AbortOnErrorMixin",
+    "AuthenticationError",
+    "CofferError",
+    "Cryptor",
+    "EncryptFile",
+    "FormatInfo",
+    "HeaderCopyCryptor",
+    "IntegrityError",
+    "KdfProfiles",
+    "LegacyFormatError",
+    "SafeExtractionMixin",
+    "TruncatedError",
+    "UnpatchedTarfileWarning",
+    "UnsafeExtractionError",
+    "UnsupportedVersionError",
+    "_open_cls",
+    "_open_t",
+    "read_format_info",
+]
 
 READ = 'rb'
 WRITE = 'wb'
@@ -91,6 +116,9 @@ WRITE_BUFFER_SIZE = 5 * BUFFER_SIZE
 # expansion of the cipher (Fernet encodes in base64 : +33%).
 MAX_CHUNK_SIZE = 64 * 1024 * 1024
 
+# Shortest key derive() returns without allow_weak=True (128 bits)
+MIN_KEY_LEN = 16
+
 # Default filter for tar extraction : refuses absolute paths, path traversal,
 # links pointing outside the destination, device files, and clears setuid bits.
 # Python >= 3.14 does it by default, but not the previous versions.
@@ -99,10 +127,9 @@ SAFE_EXTRACTION_FILTER = getattr(tarfile, 'data_filter', None)
 
 
 #: First patch release of each Python with every fix of ``filter="data"`` known at
-#: 2026-12-27 (up to CVE-2026-82049 and CVE-2026-87910). Python 3.9 is not listed:
-#: end of life, it has no upstream fix for the advisories of 2026. To be reviewed
+#: 2026-12-27 (up to CVE-2026-82049 and CVE-2026-87910). To be reviewed
 #: at each release: a new advisory makes these numbers obsolete.
-_TARFILE_FIXED = {(3, 10): 22, (3, 11): 17, (3, 12): 15, (3, 13): 16, (3, 14): 9}
+_TARFILE_FIXED = {(3, 11): 17, (3, 12): 15, (3, 13): 16, (3, 14): 9}
 
 
 def _tarfile_filters_are_patched(version=None):
@@ -110,7 +137,7 @@ def _tarfile_filters_are_patched(version=None):
     version = version or sys.version_info
     fixed = _TARFILE_FIXED.get((version[0], version[1]))
     if fixed is None:
-        return tuple(version[:2]) >= (3, 15)    # 3.15.0 has the fixes; 3.9 and older never
+        return tuple(version[:2]) >= (3, 15)    # 3.15.0 has the fixes
     return version[2] >= fixed
 
 
@@ -118,10 +145,9 @@ def _warn_unpatched_tarfile():
     if not _tarfile_filters_are_patched():
         warnings.warn(
             "This Python's tarfile extraction filters can be bypassed by a crafted archive "
-            "(CVE-2025-4517, CVE-2026-82049 and others): upgrade to 3.10.22, 3.11.17, "
+            "(CVE-2025-4517, CVE-2026-82049 and others): upgrade to 3.11.17, "
             "3.12.15, 3.13.16, 3.14.9 or later before extracting an archive you do not "
-            "fully trust. Python 3.9 has no upstream fix (fixes backported by a "
-            "distribution can not be detected).",
+            "fully trust (fixes backported by a distribution can not be detected).",
             UnpatchedTarfileWarning, stacklevel=3)
 
 
@@ -196,18 +222,8 @@ SafeExtractionMixin = _make_safe_extraction_mixin(SAFE_EXTRACTION_FILTER)
 
 log = logging.getLogger('cofferfile')
 
-if hasattr(io, "text_encoding"):
-    text_encoding = io.text_encoding
-else:
-    # For python 3.9
-    def text_encoding(encoding) -> str:
-        if encoding is not None:
-            return encoding
-        if sys.flags.utf8_mode:
-            return "utf-8"
-        import locale
-        _, encoding=locale.getlocale()
-        return encoding
+text_encoding = io.text_encoding
+
 
 class BaseStream(io.BufferedIOBase):
     """Mode-checking helper functions."""
@@ -255,6 +271,64 @@ def _write_all(fileobj, data):
 _ATOMIC_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
 
 
+def _context_digest(context):
+    """What format 2 stores of the context a file is bound to."""
+    if context is None:
+        return None
+    if isinstance(context, str):
+        context = context.encode('utf-8')
+    if not isinstance(context, (bytes, bytearray, memoryview)) or not bytes(context):
+        raise ValueError("context must be a non empty str or bytes")
+    return hashlib.sha256(b'cofferfile context\x00' + bytes(context)).digest()[:16]
+
+
+def _parse_anchor(anchor):
+    """``"<streams>:<hex id of the last one>"`` as given by the ``anchor`` property."""
+    if anchor is None:
+        return None
+    match = re.fullmatch(r'([1-9][0-9]{0,18}):([0-9a-f]{32})', anchor) \
+        if isinstance(anchor, str) else None
+    if match is None:
+        raise ValueError(f"Invalid anchor: {anchor!r}")
+    return int(match.group(1)), bytes.fromhex(match.group(2))
+
+
+def _format_anchor(streams, stream_id):
+    return f"{streams}:{stream_id.hex()}" if streams else None
+
+
+def _lock_for_append(fileobj):
+    """Take an exclusive advisory lock on the regular file behind ``fileobj``. Return
+    a descriptor of our own holding it (the caller may close its file first), None when there is nothing to lock (memory object, pipe, Windows)."""
+    if fcntl is None:
+        return None
+    try:
+        fd = fileobj.fileno()
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+    except (AttributeError, OSError, ValueError, TypeError):
+        return None
+    fd = os.dup(fd)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        raise BlockingIOError(errno.EWOULDBLOCK,
+            "Another writer is appending to this file") from None
+    except OSError:
+        os.close(fd)
+        return None  # a file system without locks
+    return fd
+
+
+def _unlock(fd):
+    if fd is not None:
+        with contextlib.suppress(OSError):
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        with contextlib.suppress(OSError):
+            os.close(fd)
+
+
 def _check_permissions(permissions):
     """``permissions`` is ``None`` or an ``int`` from 0 to ``0o777``: ValueError otherwise.
 
@@ -280,6 +354,14 @@ class DecryptReader(io.BufferedIOBase):
         self._eof = False
         self._pos = 0  # Current offset in decrypted stream
         self.blocked = False  # the last read() got None from a non-blocking source
+        self._failure = None  # why the decryptor failed: its state can not be trusted
+        self._streams = 0  # most streams read to their end, kept through rewinds
+        self._last_id = bytes(16)  # and the identifier of the last of them
+        # Where the data starts in the source: a rewind goes back there (v8-C-11)
+        try:
+            self._start = fp.tell()
+        except (AttributeError, OSError, ValueError):
+            self._start = 0  # a pipe, a socket: not seekable anyway
 
         # Set to size of decrypted stream once it is known, for SEEK_END
         self._size = -1
@@ -289,8 +371,13 @@ class DecryptReader(io.BufferedIOBase):
         # stream will need a separate decryptor object. A new decryptor
         # object is also needed when implementing a backwards seek().
         self._decrypt_factory = decrypt_factory
-        self._decrypt_args = decrypt_args
-        self._decryptor = self._decrypt_factory(**self._decrypt_args)
+        self._decryptor = self._decrypt_factory(**decrypt_args)
+        # For the next rewinds, keep a copy of the mutable arguments: a key the caller
+        # wipes after opening (finding v9-C-1). Copied *after* the first call, so that a
+        # cipher which refuses a bytearray still refuses it
+        self._decrypt_args = {name: bytes(value)
+            if isinstance(value, (bytearray, memoryview)) else value
+            for name, value in decrypt_args.items()}
 
         # Exception class to catch from decryptor signifying invalid
         # trailing data to ignore
@@ -330,6 +417,9 @@ class DecryptReader(io.BufferedIOBase):
     def read(self, size=-1):
         """Read. ``None``: no data *yet* from a non-blocking source."""
         self.blocked = False
+        if self._failure is not None:
+            raise IntegrityError("The file can not be read further after an error: "
+                f"{self._failure}")
         if size < 0:
             return self.readall()
         if not size or self._eof:
@@ -340,7 +430,7 @@ class DecryptReader(io.BufferedIOBase):
             # reader decrypt faster than it was read when ``size`` is smaller than the block
             # (the default 8 KiB of io.BufferedReader is): the plaintext piled up to the size
             # of the file.
-            data = self._decryptor.decrypt(b"", size)
+            data = self._decrypt(b"", size)
             self._pos += len(data)
             return data
         data = None  # Default if EOF is encountered
@@ -359,7 +449,7 @@ class DecryptReader(io.BufferedIOBase):
                 if not rawblock:
                     break
                 try:
-                    data = self._decryptor.decrypt(rawblock, size)
+                    data = self._decrypt(rawblock, size)
                     self._marks += 1
                 except self._trailing_error:
                     # Trailing data isn't a valid stream; ignore it.
@@ -377,7 +467,7 @@ class DecryptReader(io.BufferedIOBase):
                 else:
                     rawblock = b""
                 # ~ log.debug('rawblock %s'%len(rawblock))
-                data = self._decryptor.decrypt(rawblock, size)
+                data = self._decrypt(rawblock, size)
                 self._marks += 1
             # ~ log.debug("read : data %s, len data %s, unused_data %s, unsent_data %s" %
             # ~ (type(data), len(data) if data is not None else 0, len(self._decryptor.unused_data) if self._decryptor.unused_data is not None else 0, len(self._decryptor.unsent_data)))
@@ -392,6 +482,24 @@ class DecryptReader(io.BufferedIOBase):
         self._pos += len(data)
         # ~ log.debug("read : data %s, len data %s" % (type(data), len(data)))
         return data
+
+    def end(self):
+        """``(streams read to their end, identifier of the last one)``, the furthest."""
+        state = self._decryptor._rstate
+        if state.streams > self._streams:
+            return state.streams, state.previous_id
+        return self._streams, self._last_id
+
+    def _decrypt(self, data, size):
+        """Call the decryptor and remember its failure: what it had decrypted in this
+        call is lost, reading on would skip it."""
+        try:
+            return self._decryptor.decrypt(data, size)
+        except self._trailing_error:
+            raise
+        except BaseException as exc:
+            self._failure = str(exc) or type(exc).__name__
+            raise
 
     def readall(self):
         """Read all"""
@@ -415,8 +523,10 @@ class DecryptReader(io.BufferedIOBase):
     # Rewind the file to the beginning of the data stream.
     def rewind(self):
         """Rewind"""
-        self._fp.seek(0)
+        self._fp.seek(self._start)
+        self._streams, self._last_id = self.end()
         self.blocked = False
+        self._failure = None
         self._eof = False
         self._pos = 0
         self._decryptor = self._decrypt_factory(**self._decrypt_args)
@@ -508,8 +618,11 @@ class Cryptor:
     }, default=2)
     """Versioned parameters of :meth:`derive`."""
 
+    MAX_KDF_COST = 2 ** 31
+    """Highest ``128 * N * r * p`` accepted: about 1 GiB of memory with p=2."""
+
     def __init__(self, chunk_size=CHUNK_SIZE, max_chunk_size=MAX_CHUNK_SIZE,
-            format_version=None, allow_legacy=True):
+            format_version=None, allow_legacy=False, context=None, anchor=None):
 
         # A null or negative chunk_size would silently write nothing at all
         if isinstance(chunk_size, bool) or not isinstance(chunk_size, int) or chunk_size <= 0:
@@ -532,6 +645,11 @@ class Cryptor:
         self.allow_legacy = allow_legacy
         self._wstate = StreamState()   # stream being written
         self._rstate = StreamState()   # stream being read
+        digest = _context_digest(context)
+        if digest is not None and self.format_version != 2 and format_version is not None:
+            raise ValueError("A context needs format_version 2")
+        self._wstate.context = self._rstate.context = digest
+        self._wstate.anchor = self._rstate.anchor = _parse_anchor(anchor)
         self._marks = 0
         self.eof = False
         self.needs_input = True
@@ -567,7 +685,13 @@ class Cryptor:
         Store the profile number with the salt: it is the only way to derive
         again the key after the defaults are strengthened.
         """
-        return cls.KDF_PROFILES.params(profile, **overrides)
+        params = cls.KDF_PROFILES.params(profile, **overrides)
+        # A cost read from an untrusted place could exhaust the memory or the CPU
+        N, r, p = (params.get(name) for name in ('N', 'r', 'p'))
+        if all(isinstance(v, int) for v in (N, r, p)) and 128 * N * r * p > cls.MAX_KDF_COST:
+            raise ValueError(f"KDF cost too high: 128*N*r*p = {128 * N * r * p} bytes (maximum "
+                f"{cls.MAX_KDF_COST}; raise MAX_KDF_COST in a subclass on purpose)")
+        return params
 
     @classmethod
     def _scrypt(cls, password, salt, key_len, N, r, p, maxmem=0):
@@ -597,6 +721,9 @@ class Cryptor:
         """
         cls._check_kdf_floors(allow_weak, N=N, r=r, p=p)
         params = cls.kdf_params(profile, key_len=key_len, N=N, r=r, p=p, normalize=normalize)
+        if not allow_weak and params['key_len'] < MIN_KEY_LEN:
+            raise ValueError(f"Invalid key_len: {params['key_len']!r} (must be >= {MIN_KEY_LEN}; "
+                "pass allow_weak=True to accept a shorter key on purpose)")
         salt = cls._derive_salt(salt, params)
         password = cls._password_bytes(password, params.get('normalize'))
         return salt, cls._scrypt(password, salt, params['key_len'],
@@ -850,6 +977,16 @@ class Cryptor:
         if self._rstate.open:
             raise TruncatedError("End of file reached before the end-of-stream marker: "
                 "the file is truncated or chunks were removed")
+        if self._rstate.anchor:
+            count = self._rstate.anchor[0]
+            if 2 not in self._rstate.versions or self._rstate.streams < count:
+                raise TruncatedError(f"The file does not reach its anchor ({count} stream(s)): "
+                    "sessions were removed, or it was replaced")
+
+    @property
+    def streams(self):
+        """Number of streams (write sessions) read to their end so far."""
+        return self._rstate.streams
 
     def verify_tail(self, fp, size=None):
         """Check that the file ``fp`` can be safely appended to.
@@ -905,6 +1042,11 @@ class Cryptor:
             raise TruncatedError("The file does not end with an end-of-stream marker "
                 "(interrupted write ?): appending would corrupt it. "
                 "Use verify_append=False to append anyway.")
+        if (format_version == 2) != (self.format_version == 2):
+            raise UnsupportedVersionError(
+                f"Cannot append format {self.format_version} chunks to a format {format_version} "
+                "file: rewrite the file, or pass the format_version of the file")
+        chunk_format.resume(self._wstate, plain)
         return chunks
 
     def decrypt(self, data, size=-1):
@@ -983,6 +1125,31 @@ class Cryptor:
         return ret
 
 
+class HeaderCopyCryptor(Cryptor):
+    """Base of the ciphers without associated data (Fernet, NaCl SecretBox).
+
+    Suite 1 puts a copy of the chunk header in front of the data, where the
+    authentication of the cipher covers it. A subclass gives ``_encrypt``,
+    ``_decrypt`` and ``auth_errors``.
+    """
+
+    SUITE_VERSION = 1
+    AAD_SUITE = 1
+
+    def _decrypt_suite_0(self, chunk):
+        # A suite 1 chunk relabelled 0 would show the copy of its header: refuse it
+        return self._refuse_header_copy(self._decrypt(chunk))
+
+    def _encrypt_aad(self, chunk, aad):
+        return self._encrypt(aad + chunk)
+
+    def _decrypt_aad(self, chunk, aad):
+        plain = self._decrypt(chunk)
+        if not hmac.compare_digest(plain[:len(aad)], aad):
+            raise AuthenticationError("Header does not match the authenticated one")
+        return plain[len(aad):]
+
+
 class AbortOnErrorMixin:
     """For the wrappers (text, zstd, tar...) around an :class:`EncryptFile`.
 
@@ -1008,7 +1175,16 @@ class AbortOnErrorMixin:
     def __exit__(self, exc_type, exc_value, traceback):
         if exc_type is not None:
             self.abort()
-        return super().__exit__(exc_type, exc_value, traceback)
+        try:
+            return super().__exit__(exc_type, exc_value, traceback)
+        finally:
+            # On error tarfile.TarFile.__exit__ does not call close(), and leaves open
+            # the file object it was given: close the encrypted file (finding v9-C-4)
+            if exc_type is not None and isinstance(self, tarfile.TarFile):
+                inner = getattr(self, self._encrypted_attr, None) if self._encrypted_attr else None
+                if inner is not None:
+                    with contextlib.suppress(Exception):  # keep the first error
+                        inner.close()
 
     def __del__(self):
         # Dropped without close(): abort first, or the close() done by the garbage
@@ -1056,6 +1232,12 @@ class _WriteBufferStream(io.RawIOBase):
         return True
 
 
+# Keyword arguments of EncryptFile (and of its cryptor) which the zstd and tar layers
+# hand to the encrypted file
+FILE_OPTIONS = frozenset({'write_buffer_size', 'format_version', 'allow_legacy', 'context',
+    'anchor', 'atomic', 'verify_append', 'permissions', 'nofollow', 'max_chunk_size'})
+
+
 class EncryptFile(BaseStream):
     """The CofferFile class simulates most of the methods of a file object with
     the exception of the truncate() method.
@@ -1071,10 +1253,14 @@ class EncryptFile(BaseStream):
     """Overridden with internal file object to be closed, if only a filename
     is passed in"""
 
+    #: Keyword arguments holding the key, for the subclasses of the cipher packages:
+    #: the zstd and tar layers hand them to the encrypted file
+    key_args = ()
+
     def __init__(self, filename=None, mode=None, fileobj=None,
             chunk_size=CHUNK_SIZE, write_buffer_size=WRITE_BUFFER_SIZE,
-            cryptor=None, format_version=None, allow_legacy=True,
-            atomic=False, verify_append=True, permissions=None, nofollow=False,
+            cryptor=None, format_version=None, allow_legacy=False,
+            atomic=False, verify_append=True, permissions=None, nofollow=None,
             **cryptor_args):
         """Constructor for the CofferFile class.
 
@@ -1164,6 +1350,7 @@ class EncryptFile(BaseStream):
             raise TypeError(f"Invalid allow_legacy: {allow_legacy!r} (must be a bool)")
         # Keep the object safe for close() / __del__ if the constructor fails
         self.fileobj = None
+        self._lock = None
         self._aborted = False
         self._abort_requested = False  # abort() was called: close() stays silent
         self._failed_write = None  # a failed write: the file can not be completed
@@ -1181,7 +1368,8 @@ class EncryptFile(BaseStream):
         if self.chunk_size != CHUNK_SIZE and write_buffer_size == WRITE_BUFFER_SIZE:
             write_buffer_size = 5 * (self.chunk_size + META_SIZE)
         if mode is not None:
-            if not isinstance(mode, str) or not mode or mode[0] not in 'rwax':
+            if not isinstance(mode, str) or not mode or mode[0] not in 'rwax' \
+                    or set(mode[1:]) - set('rwaxbt+U') or len(set(mode)) != len(mode):
                 # Validate before normalizing, so the reported mode is the
                 # one the caller gave ('z', not the normalized 'zb').
                 raise ValueError(f"Invalid mode: {mode!r}")
@@ -1195,8 +1383,13 @@ class EncryptFile(BaseStream):
                 filename = ''
         else:
             filename = os.fspath(filename)
+        if mode is not None and mode.startswith(('w', 'x')) and cryptor_args.get('anchor') is not None:
+            raise ValueError("anchor is for reading and appending, not for a new file")
         if fileobj is None and not filename:
             raise ValueError("Either filename or fileobj must be given")
+        # For a filename io.open() refuses two of r, w, a, x: nothing does for a file object
+        if fileobj is not None and mode is not None and len(set(mode) & set('rwax')) > 1:
+            raise ValueError(f"Invalid mode: {mode!r}")
 
         cryptor_cls = self.cryptor_factory(cryptor)
         if not callable(cryptor_cls):
@@ -1205,13 +1398,16 @@ class EncryptFile(BaseStream):
             raise ValueError(f"cryptor is required (registered: {', '.join(names) or 'none'})")  # noqa: TRY004
         if format_version is not None:
             cryptor_args['format_version'] = format_version
-        if not allow_legacy:
-            cryptor_args['allow_legacy'] = False
+        cryptor_args['allow_legacy'] = allow_legacy
 
         if mode is None:
             mode = 'rb' if fileobj is None else getattr(fileobj, 'mode', 'rb')
         if not isinstance(mode, str) or not mode.startswith(('r', 'w', 'a', 'x')):
             raise ValueError(f"Invalid mode: {mode!r}")
+        if nofollow is None:
+            # Writing through a symbolic link is refused. Reading is not concerned, nor
+            # is atomic=True, which replaces the link and never writes through it
+            nofollow = not mode.startswith('r') and not atomic
         if atomic and (not mode.startswith('w') or fileobj is not None):
             raise ValueError("atomic=True needs a filename and the 'w' mode")
 
@@ -1227,9 +1423,12 @@ class EncryptFile(BaseStream):
             # destroy data because of an invalid key.
             self.crypt = cryptor_cls(chunk_size=self.chunk_size, **cryptor_args)
             self._buffer_size = write_buffer_size
-            if mode.startswith('a'):
-                # May raise (wrong key, interrupted write) BEFORE anything is written
-                self._new_file = self._prepare_append(filename, fileobj, verify_append, nofollow)
+
+        # Allocated before anything is opened: a huge write_buffer_size raises
+        # (MemoryError, OverflowError) without truncating the file (finding v9-C-2)
+        if self.mode == WRITE:
+            self._buffer = io.BufferedWriter(_WriteBufferStream(self),
+                                             buffer_size=self._buffer_size)
 
         opened_here = fileobj is None
         if opened_here:
@@ -1242,16 +1441,22 @@ class EncryptFile(BaseStream):
                 raw = DecryptReader(fileobj,
                     cryptor_cls, **cryptor_args)
                 self._buffer = io.BufferedReader(raw)
-            else:
-                self._buffer = io.BufferedWriter(_WriteBufferStream(self),
-                                                 buffer_size=self._buffer_size)
+            elif mode.startswith('a'):
+                # Locked first: two appenders would both continue the same stream and
+                # make the file unreadable. Then checked, before anything is written
+                self._lock = _lock_for_append(fileobj)
+                self._new_file = self._prepare_append(filename,
+                    None if opened_here else fileobj, verify_append, nofollow)
         except BaseException:
             # Do not leak the file descriptor we opened
+            _unlock(self._lock)
+            self._lock = None
             if opened_here:
                 fileobj.close()
             self._finish_atomic(commit=False)
             raise
 
+        self._closefp = opened_here  # a file object of the caller is never closed
         self.myfileobj = fileobj
         self.fileobj = fileobj
         # ~ log.debug("Init CofferFile")
@@ -1262,17 +1467,16 @@ class EncryptFile(BaseStream):
         # ~ return self._buffer.raw._last_mtime
 
     def __repr__(self):
+        if self.myfileobj is None:
+            return f'<{type(self).__name__} [closed] {hex(id(self))}>'
         s = repr(self.myfileobj)
-        return '<EncryptFile ' + s[1:-1] + ' ' + hex(id(self)) + '>'
+        return f'<{type(self).__name__} ' + s[1:-1] + ' ' + hex(id(self)) + '>'
 
     @reify
     def _imp_metadata(cls):
         """Lazy loader for metadata"""
         import importlib
-        if sys.version_info < (3, 10):
-            return importlib.import_module('importlib_metadata')
-        else:
-            return importlib.import_module('importlib.metadata')
+        return importlib.import_module('importlib.metadata')
 
     @classmethod
     def cryptor_factory(self, name=None):
@@ -1472,13 +1676,22 @@ class EncryptFile(BaseStream):
                 if myfileobj is not None:
                     self.myfileobj = None
                     try:
-                        myfileobj.close()
+                        if self._closefp:
+                            myfileobj.close()
+                        elif self.mode == WRITE and done and not self._aborted:
+                            # The caller's file object stays open, what we wrote must
+                            # be out of its buffer (and on failure, we have raised)
+                            flush = getattr(myfileobj, 'flush', None)
+                            if flush is not None and not getattr(myfileobj, 'closed', False):
+                                flush()
                     except BaseException:
                         # A close error means the output was not successfully
                         # closed: never publish an atomic temporary file.
                         done = False
                         raise
             finally:
+                _unlock(self._lock)
+                self._lock = None
                 self._finish_atomic(commit=done and not self._aborted)
         # Only reached when closing itself worked: report the earlier failure
         if self.mode == WRITE:
@@ -1530,6 +1743,32 @@ class EncryptFile(BaseStream):
             return os.open(path, flags | extra, permissions)
         return builtins.open(filename, mode, opener=opener)
 
+    @property
+    def streams(self):
+        """Reading: number of streams (write sessions) read to their end. After
+        :meth:`verify` it is that of the whole file: keep it outside the file and pass it
+        back as ``anchor`` (see :attr:`anchor`) to detect the removal of sessions."""
+        if self.mode != READ:
+            raise io.UnsupportedOperation("streams needs a file open for reading")
+        self._check_not_closed()
+        return self._buffer.raw.end()[0]
+
+    @property
+    def anchor(self):
+        """What to keep outside the file to recognise it later (``anchor=``): the number
+        of sessions and the identifier of the last one. Reading: of what was read, the
+        whole file after :meth:`verify`. Writing: of the file, once closed. ``None`` for
+        formats 0 and 1."""
+        if self.mode == READ:
+            self._check_not_closed()
+            streams, last_id = self._buffer.raw.end()
+            if last_id == bytes(16):  # formats 0 and 1 do not chain their streams
+                return None
+            return _format_anchor(streams, last_id)
+        if self.crypt.format_version != 2 or self._aborted or self.fileobj is not None:
+            return None
+        return _format_anchor(self.crypt._wstate.streams, self.crypt._wstate.previous_id)
+
     def verify(self):
         """Read and authenticate the whole file, discarding the data.
 
@@ -1553,34 +1792,40 @@ class EncryptFile(BaseStream):
         return total
 
     def _prepare_append(self, filename, fileobj, verify, nofollow=False):
-        """Inspect what ``'a'`` mode appends to. Return True if it is a new
-        file (missing or empty), False otherwise or if it can not be told."""
+        """Inspect what ``'a'`` mode appends to, and continue its chain of streams.
+        Return True if it is a new file (empty). Format 2 needs the inspection:
+        :class:`ValueError` when it can not be done."""
+        inspected = None
         if fileobj is None:
+            st = os.stat(filename)  # the file is already open: it exists
+            if stat.S_ISREG(st.st_mode):
+                try:
+                    fp = self._open_file(filename, 'rb', None, nofollow)
+                except PermissionError:
+                    pass  # write-only file: can not be checked
+                else:
+                    with fp:
+                        inspected = self._inspect_tail(fp, verify)
+                if inspected is None and st.st_size == 0:
+                    inspected = True
+        else:
             try:
-                st = (os.lstat if nofollow else os.stat)(filename)
-            except FileNotFoundError:
-                return True
-            if stat.S_ISLNK(st.st_mode):
-                # nofollow: the open for appending refuses it, with the right error
-                return False
-            if not stat.S_ISREG(st.st_mode):
-                return False
-            try:
-                fp = self._open_file(filename, 'rb', None, nofollow)
-            except PermissionError:
-                return False  # write-only file: can not be checked
-            with fp:
-                return self._inspect_tail(fp, verify)
-        try:
-            usable = fileobj.readable() and fileobj.seekable()
-        except (AttributeError, ValueError):
-            return False
-        if not usable:
-            return False
-        try:
-            return self._inspect_tail(fileobj, verify)
-        finally:
-            fileobj.seek(0, io.SEEK_END)
+                size = fileobj.seek(0, io.SEEK_END) if fileobj.seekable() else None
+                readable = fileobj.readable()
+            except (AttributeError, OSError, ValueError):
+                size, readable = None, False
+            if size == 0:
+                inspected = True
+            elif size is not None and readable:
+                try:
+                    inspected = self._inspect_tail(fileobj, verify)
+                finally:
+                    fileobj.seek(0, io.SEEK_END)
+        if self.crypt.format_version == 2 and (inspected is None or (not inspected and not verify)):
+            raise ValueError("Appending needs the end of the existing file to be read and checked "
+                "(format 2): give a readable, seekable regular file and keep verify_append=True, "
+                "or write a format_version=1 file")
+        return bool(inspected)
 
     def _inspect_tail(self, fp, verify):
         size = fp.seek(0, io.SEEK_END)

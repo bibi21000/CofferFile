@@ -8,6 +8,62 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 ## [Unreleased]
 
 
+## [3.0.0] - unreleased
+
+Major release: see [UPGRADING.md](UPGRADING.md#upgrading-from-210-to-30). The cipher suites and the key
+derivation profiles do not change.
+
+### Breaking
+
+- Chunk format 2 is written: appended sessions are chained and can no longer be removed from the start or the
+  middle, reordered, replayed or spliced. 2.x can not read it. Format 1 stays readable.
+- Appending: the file must be readable and in the same format family; an appender locks it (POSIX).
+- `allow_legacy` defaults to `False`.
+- `close()` no longer closes a file object given by the caller.
+- `nofollow` defaults to `True` when writing (`False` for reading and with `atomic=True`).
+- `derive()` refuses a cost above `KdfProfiles.MAX_KDF_COST`.
+
+### Added
+
+- `anchor` argument and property, `context` argument, `streams` property.
+- `cofferf` command: `info`, and `convert` from 1.x / 2.x (and legacy) files to format 2.
+- `cofferfile.zstd.ZstdCofferFile`, `cofferfile.tar.TarCofferFile` (with `'a'` by rewriting),
+  `cofferfile.HeaderCopyCryptor`: the code the cipher packages duplicated.
+
+### Removed
+
+- Python 3.9 and 3.10, and the `importlib_metadata` dependency.
+
+### Fixed
+
+- A reader keeps a copy of a `bytearray` / `memoryview` argument: wiping the key after opening no longer
+  breaks a later rewind, `seek()` or `verify()` (audit v9-C-1).
+- A huge `write_buffer_size` fails before the file is opened, it no longer empties it (v9-C-2).
+- `repr()` of a closed `EncryptFile` (v9-C-3).
+- An exception in the `with` block of a `tarfile.TarFile` built on `AbortOnErrorMixin` closes the encrypted
+  file and removes the atomic temporary file (v9-C-4).
+- `ZstdTarFile` in `'a'` mode is refused before an empty file is created (v9-C-5).
+- A rewind goes back to where the data starts in the file object, not to offset 0 (v8-C-11).
+
+### Changed
+
+- After an error of the cipher or of the chunk sequence, every later read raises `IntegrityError` until
+  a rewind (v6-C-14).
+- `derive()` refuses `key_len` below 16 unless `allow_weak=True` (v8-C-9).
+- A `mode` with unknown or repeated characters, or two of `r`, `w`, `a`, `x`, raises `ValueError` with a
+  file object too (v8-C-13).
+- A float equal to a KDF profile number (`2.0`) raises `TypeError` (v6-C-13).
+
+### Added
+
+- `cofferfile.MIN_KEY_LEN`; `zstd` extra (`pip install cofferfile[zstd]`), named by the error raised when
+  `pyzstd` is missing (v6-C-11).
+
+### Tests
+
+- `tests/test_audit_v9_fixes.py`.
+
+
 ## [2.1.0] - 2026/12/27
 
 No change of the file format, of the cipher suites or of the key derivation profiles. A minor version and

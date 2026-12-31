@@ -81,22 +81,6 @@ def test_reify_class_access():
 # text_encoding fallback (python 3.9)
 # --------------------------------------------------------------------------
 
-def test_text_encoding_fallback(monkeypatch):
-    monkeypatch.delattr(io, 'text_encoding', raising=False)
-    ns = runpy.run_path(cofferfile.__file__, run_name='cofferfile_fallback')
-    text_encoding = ns['text_encoding']
-
-    assert text_encoding('latin-1') == 'latin-1'
-
-    monkeypatch.setattr(sys, 'flags', types.SimpleNamespace(utf8_mode=1))
-    assert text_encoding(None) == 'utf-8'
-
-    monkeypatch.setattr(sys, 'flags', types.SimpleNamespace(utf8_mode=0))
-    import locale
-    monkeypatch.setattr(locale, 'getlocale', lambda *a, **k: ('en_US', 'UTF-8'))
-    assert text_encoding(None) == 'UTF-8'
-
-
 # --------------------------------------------------------------------------
 # Cryptor
 # --------------------------------------------------------------------------
@@ -121,7 +105,7 @@ def test_cryptor_crypt_exact_chunks():
     # Each payload carries the authenticated inner header (same size for all)
     size = cryptor.decode_meta(out)[0]
     assert size > 8
-    assert len(out) == 2 * (size + META_SIZE)
+    assert len(out) == 2 * (size + META_SIZE) - 16  # no link in the second one
     assert cryptor.crypt(b'') == b''
     assert cryptor.flush() == b''
     # The stream is complete once the end-of-stream chunk is written
@@ -134,7 +118,7 @@ def test_cryptor_crypt_exact_chunks():
     out = legacy.crypt(data)
     assert len(out) == 2 * (8 + META_SIZE)
     assert legacy.finish() == b''
-    assert Cryptor().decrypt(out) == data
+    assert Cryptor(allow_legacy=True).decrypt(out) == data
 
 
 def test_cryptor_decrypt_partial_meta():
@@ -341,20 +325,6 @@ def test_encryptfile_cryptor_factory():
     for entry in entries:
         assert EncryptFile.cryptor_factory(entry.name) is not None
         break
-
-
-def test_encryptfile_cryptor_factory_py39(monkeypatch):
-    fake = types.ModuleType('importlib_metadata')
-    monkeypatch.setitem(sys.modules, 'importlib_metadata', fake)
-    # Fresh module : the lazy loader is not cached yet
-    ns = runpy.run_path(cofferfile.__file__, run_name='cofferfile_py39')
-
-    real = sys.version_info
-    sys.version_info = (3, 9, 0)
-    try:
-        assert ns['EncryptFile']._imp_metadata is fake
-    finally:
-        sys.version_info = real
 
 
 def test_encryptfile_invalid_modes():

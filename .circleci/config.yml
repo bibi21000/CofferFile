@@ -1,6 +1,6 @@
 # CircleCI pipeline of CofferFile.
 #
-#   lint ────> test (Python 3.9 ... 3.12, in parallel) ──> build (wheel + sdist)
+#   lint ────> test (Python 3.11 ... 3.14, in parallel) ──> build (wheel + sdist)
 #
 # Secrets used: CODECOV_TOKEN (upload of the coverage and of the test results).
 version: 2.1
@@ -143,7 +143,7 @@ workflows:
           requires: [lint]
           matrix:
             parameters:
-              python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
+              python-version: ["3.11", "3.12", "3.13", "3.14"]
 
       - build:
           requires: [lint, test]

@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | ------- | --------- |
-| 2.1.x   | yes: security fixes are released as 2.1.y |
-| < 2.1   | **no**: upgrade. The files written by 1.0.x and 2.0.x stay readable (see [UPGRADING.md](UPGRADING.md)) |
+| 3.0.x   | yes: security fixes are released as 3.0.y |
+| < 3.0   | **no**: upgrade. The files written by 1.0.x and 2.x stay readable (see [UPGRADING.md](UPGRADING.md)) |
 
 ## Reporting a vulnerability
 
@@ -41,9 +41,11 @@ It does **not** protect:
 * the key: how you store it, rotate it and erase it is up to you. The KDF
   (`derive()`) turns a password into a key, but its **salt and profile are not
   stored in the file**: keep them with your data;
-* the identity of a file: a whole stream from another file encrypted with the same
-  key can be inserted, replayed or swapped. Bind a name or a record id to the data
-  yourself when it matters (see *Documented limits* in [FORMAT.md](FORMAT.md));
+* **rollback and substitution**, unless you use `anchor` (removed sessions, older copy) and `context`
+  (another file of the same key). An anchor says nothing about what was appended after it;
+* the order of the sessions of files written **before 3.0**: convert them (`cofferf convert`). While
+  format 1 is readable, an old file of the same key can replace a new one, unless `context` or `anchor`
+  is given (both refuse older formats);
 * anything against someone who holds the key.
 
 Things to do on your side:
@@ -80,17 +82,19 @@ Since 2.1.0, a writer whose `write()` or `flush()` failed is never sealed nor co
 `close()` raises `OSError`. A writer which is not closed is aborted by the garbage collector
 (`ResourceWarning`). Use a `with` block.
 
-## Known issues of the writer
+## Appending
 
-Open in 2.1.0 (audit v8.0, see [AUDITS.md](AUDITS.md)). Until they are fixed:
+An appender takes an exclusive advisory lock (`flock`) on the file: a second one gets
+`BlockingIOError`. There is **no lock on Windows**, on file systems without locks, or when two
+writers share one file object: two writers then make the file unreadable. A `'w'` writer does
+not take the lock. An aborted append leaves a file which raises `TruncatedError` and refuses
+further appends.
 
-* **zstd and tar options of the cipher packages:** with the releases `aesfile` 2.0.0 and the current ones of `fernetfile`,
-  `naclfile` and `tinkfile`, check them before opening: a bad value can empty an existing file,
-  atomic or not (v8-C-2). Upgrade these packages once they have released the fix.
-* **`tinkfile` 1.0.1:** its `zstd` layer seals a file left by an exception (v8-C-3).
-* **Append mode:** the removal of the last appended streams is not detectable; if an append is
-  aborted the file ends in `TruncatedError` and further appends are refused; nothing prevents two
-  processes from appending at the same time.
+## Known issues
+
+See [AUDITS.md](AUDITS.md). Upgrade `aesfile`, `fernetfile`, `naclfile` and `tinkfile` to
+releases made for CofferFile 3: they set `allow_legacy` and `nofollow` themselves, so the new
+defaults of the engine only apply through them once they follow.
 
 ## Atomic writes (`atomic=True`)
 
@@ -98,7 +102,7 @@ Open in 2.1.0 (audit v8.0, see [AUDITS.md](AUDITS.md)). Until they are fixed:
 `.coffer-XXXXXXXX.tmp` in the destination directory, `fsync`s it, and renames it over
 the destination when the file is closed without error. A crash, an exception leaving
 the `with` block or `abort()` leaves the previous version untouched (with the exceptions listed in
-[Known issues of the writer](#known-issues-of-the-writer)), and a reader
+[Known issues](#known-issues)), and a reader
 never sees a half-written file. The `'a'` and `'x'` modes and file objects are refused
 with `ValueError`.
 
@@ -108,7 +112,7 @@ write:
 * **Hard links are broken.** The destination becomes a new file: the other names of
   the old one keep the old content.
 * **A symbolic link is replaced** by a regular file, and its target is left
-  untouched (a plain write goes through the link). To write the target, pass
+  untouched (a plain write refuses the link, unless `nofollow=False`). To write the target, pass
   `os.path.realpath(path)`. The new file does not take the mode of that target: it is `0600`,
   or `permissions=`. `nofollow=True` refuses a link when the file is opened; a
   name which becomes a link after that is replaced, never followed: nothing is

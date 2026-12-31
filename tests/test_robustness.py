@@ -52,9 +52,9 @@ def encode(data, chunk_size=CHUNK_SIZE, write_buffer_size=None,
     return fobj.getvalue()
 
 
-def decode(blob, chunk_size=CHUNK_SIZE):
+def decode(blob, chunk_size=CHUNK_SIZE, **kwargs):
     with Plain(fileobj=io.BytesIO(blob), mode='rb',
-            chunk_size=chunk_size) as efile:
+            chunk_size=chunk_size, **kwargs) as efile:
         return efile.read()
 
 
@@ -114,7 +114,7 @@ def test_format_constants():
 def test_format_golden_meta():
     # Header: size, chunk format version, cipher suite version, 5 reserved words
     meta = Cryptor().encode_meta(5)
-    assert meta == (b'\x05\x00\x00\x00' + b'\x01\x00\x00\x00'
+    assert meta == (b'\x05\x00\x00\x00' + b'\x02\x00\x00\x00'
         + b'\x00' * 24)
     assert len(meta) == META_SIZE
     # Legacy format (version 0) : the version word is 0
@@ -134,11 +134,11 @@ def test_format_golden_stream_legacy():
     expected = (b'\x04\x00\x00\x00' + b'\x00' * 28 + b'abcd'
         + b'\x01\x00\x00\x00' + b'\x00' * 28 + b'e')
     assert encode(b'abcde', chunk_size=4, format_version=0) == expected
-    assert decode(expected, chunk_size=4) == b'abcde'
+    assert decode(expected, chunk_size=4, allow_legacy=True) == b'abcde'
 
 
-def test_format_golden_stream_current(monkeypatch):
-    """Current format : authenticated inner header (version, stream id,
+def test_format_golden_stream_v1(monkeypatch):
+    """Format 1 : authenticated inner header (version, stream id,
     counter, flags) in front of each payload, then an empty FINAL chunk"""
     monkeypatch.setattr(cofferfile.formats.os, 'urandom',
         lambda n: b'\xaa' * n)
@@ -147,6 +147,20 @@ def test_format_golden_stream_current(monkeypatch):
     end_head = struct.pack('<8I', inner.size, 1, 0, 0, 0, 0, 0, 0)
     expected = (head + inner.pack(1, b'\xaa' * 16, 0, 0) + b'abc'
         + end_head + inner.pack(1, b'\xaa' * 16, 1, 1))
+    assert encode(b'abc', format_version=1) == expected
+    assert decode(expected) == b'abc'
+
+
+def test_format_golden_stream_current(monkeypatch):
+    """Format 2 : version 1, the stream number in every chunk and the previous
+    stream id in the first one"""
+    monkeypatch.setattr(cofferfile.formats.os, 'urandom',
+        lambda n: b'\xaa' * n)
+    inner = struct.Struct('<B16sQBQ')
+    head = struct.pack('<8I', inner.size + 16 + 3, 2, 0, 0, 0, 0, 0, 0)
+    end_head = struct.pack('<8I', inner.size, 2, 0, 0, 0, 0, 0, 0)
+    expected = (head + inner.pack(2, b'\xaa' * 16, 0, 0, 0) + bytes(16) + b'abc'
+        + end_head + inner.pack(2, b'\xaa' * 16, 1, 1, 0))
     assert encode(b'abc') == expected
     assert decode(expected) == b'abc'
 
@@ -390,10 +404,10 @@ def test_truncated_legacy_stream_at_a_boundary_is_not_detectable():
     bounds = set(chunk_boundaries(len(data), 10))
     for cut in range(1, len(blob)):
         if cut in bounds:
-            assert data.startswith(decode(blob[:cut], chunk_size=10))
+            assert data.startswith(decode(blob[:cut], chunk_size=10, allow_legacy=True))
         else:
             with pytest.raises(EOFError):
-                decode(blob[:cut], chunk_size=10)
+                decode(blob[:cut], chunk_size=10, allow_legacy=True)
 
 
 def test_huge_declared_size_is_an_error_not_a_crash():
@@ -580,7 +594,7 @@ def test_close_closes_underlying_file_even_if_flush_fails():
     with pytest.raises(OSError):
         efile.close()
     assert efile.closed
-    assert raw.closed
+    assert not raw.closed  # it belongs to the caller
 
 
 def test_tell_in_write_mode():
@@ -649,7 +663,8 @@ def test_cryptor_crypt_chunk_layout():
     # 3 chunks : each payload is preceded by the authenticated inner header
     overhead = sizes[0] - 4
     assert overhead > 0
-    assert sizes == [4 + overhead, 4 + overhead, 2 + overhead]
+    # the first chunk of a stream also holds the link to the previous one
+    assert sizes == [4 + overhead, 4 + overhead - 16, 2 + overhead - 16]
     # The legacy format has no inner header
     legacy = Cryptor(chunk_size=4, format_version=0).crypt(b'abcdefghij')
     assert legacy.count(b'abcd') == 1 and len(legacy) == 3 * META_SIZE + 10

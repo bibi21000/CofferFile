@@ -78,11 +78,11 @@ def chunks_of(blob):
 # 1. Every splicing of the chunks of two streams, not only one removal or one swap
 # --------------------------------------------------------------------------------------
 
-def test_every_splicing_of_the_chunks_is_refused_unless_made_of_whole_streams():
+def test_every_splicing_of_the_chunks_is_refused_but_the_streams_themselves():
     """All the sequences of 1 to 6 chunks drawn, with repetition, from two streams.
 
-    55 986 files. The only ones which may be read are concatenations of *whole* streams
-    (the documented limit of the format), and they must give exactly their content.
+    55 986 files. Since format 2 the only ones which may be read are the two streams alone: not
+    even concatenations of whole streams.
     """
     streams = [chunks_of(encrypt(b"abcdef")), chunks_of(encrypt(b"UVWXYZ"))]
     contents = [b"abcdef", b"UVWXYZ"]
@@ -90,7 +90,7 @@ def test_every_splicing_of_the_chunks_is_refused_unless_made_of_whole_streams():
     assert len(alphabet) == 6       # 2 data chunks and 1 end marker, twice
 
     legitimate = {}
-    for count in (1, 2):
+    for count in (1,):
         for picked in itertools.product(range(2), repeat=count):
             key = tuple(c for i in picked for c in streams[i])
             if len(key) <= 6:
@@ -109,7 +109,7 @@ def test_every_splicing_of_the_chunks_is_refused_unless_made_of_whole_streams():
                 continue
             assert legitimate.get(sequence) == plain, sequence
             accepted += 1
-    assert accepted == len(legitimate) == 6
+    assert accepted == len(legitimate) == 2
 
 
 # --------------------------------------------------------------------------------------
@@ -160,7 +160,7 @@ def test_one_byte_sinks_and_sources_with_flushes_between_streams(seed):
     most = rng.choice((1, 2, META_SIZE - 1, META_SIZE, META_SIZE + 1))
     sink, expected = Sip(rng, most), bytearray()
     for session in range(rng.randint(1, 3)):     # one stream per session
-        with writer(sink, "wb", chunk_size=rng.randint(1, 9),
+        with writer(sink, "wb", chunk_size=rng.randint(1, 9), format_version=1,
                     write_buffer_size=rng.randint(1, 50)) as f:
             for _ in range(rng.randint(0, 12)):
                 part = bytes([rng.randrange(256)]) * rng.randint(0, 20)
@@ -488,9 +488,20 @@ class Script(io.RawIOBase):
         return self.parts.pop(0) if self.parts else b""
 
 
+def two_sessions(one, two):
+    """A file written then appended to, and where the second session starts."""
+    sink = io.BytesIO(encrypt(one))
+    sink.close = lambda: None
+    size = len(sink.getvalue())
+    with cofferfile.EncryptFile(fileobj=sink, mode="ab", cryptor="plain") as f:
+        f.write(two)
+    blob = sink.getvalue()
+    return blob[:size], blob[size:]
+
+
 def test_a_source_with_no_data_yet_is_not_the_end_of_the_file():
     """A short read is legitimate (io contract): the end of file is not."""
-    first, second = encrypt(b"first;"), encrypt(b"second;")
+    first, second = two_sessions(b"first;", b"second;")
     got = bytearray()
     with reader(Script(first, None, None, second)) as f:
         for _ in range(10):
@@ -506,7 +517,7 @@ def test_a_source_with_no_data_yet_is_not_the_end_of_the_file():
 
 @pytest.mark.parametrize("call", ["verify", "seek_end", "seek_forward"])
 def test_no_data_yet_is_never_a_successful_verify_or_seek(call):
-    first, second = encrypt(b"first;"), encrypt(b"second;")
+    first, second = two_sessions(b"first;", b"second;")
 
     class Seekable(Script):
         def seekable(self):
@@ -593,7 +604,7 @@ def test_a_file_object_of_length_zero_is_closed_like_any_other():
     target = Sized()
     with writer(target) as f:
         f.write(b"x")
-    assert target.closed
+    assert not target.closed and target.getvalue()
 
 
 @pytest.mark.parametrize("word", range(3, 8))
@@ -618,7 +629,7 @@ def test_read_format_info_agrees_with_the_reader_on_reserved_words(word):
 def test_reading_resumes_after_a_source_had_no_data_yet(cut, call):
     """Nothing is lost nor repeated: the None falls in a header, a payload, or
     between two streams (``cut=None``)."""
-    first, second = encrypt(b"first;"), encrypt(b"second;")
+    first, second = two_sessions(b"first;", b"second;")
     blob = first + second
     cut = len(first) if cut is None else cut
     got, waits = bytearray(), 0

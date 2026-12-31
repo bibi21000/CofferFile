@@ -155,8 +155,8 @@ def test_strict_mode_refuses_legacy_chunks():
     legacy = cofferfile.Cryptor(chunk_size=10, format_version=0)
     blob = legacy.crypt(b'0123456789')
     with pytest.raises(LegacyFormatError):
-        cofferfile.Cryptor(allow_legacy=False).decrypt(blob)
-    assert cofferfile.Cryptor().decrypt(blob) == b'0123456789'
+        cofferfile.Cryptor().decrypt(blob)
+    assert cofferfile.Cryptor(allow_legacy=True).decrypt(blob) == b'0123456789'
 
 
 def test_encryptfile_passes_format_options(cipher):
@@ -205,7 +205,7 @@ def test_format_info_properties():
     assert info.has_legacy and not info.is_current
     mixed = read_format_info(io.BytesIO(legacy + _stream()))
     assert mixed.has_legacy and not mixed.is_current
-    assert mixed.format_versions == (0, 1)
+    assert mixed.format_versions == (0, cofferfile.CURRENT_FORMAT_VERSION)
 
 
 def test_format_info_from_a_path(tmp_path):
@@ -460,8 +460,8 @@ def test_tar_layer_format_options(cipher, tmp_path):
         t.addfile(__import__('tarfile').TarInfo('empty'))
     assert read_format_info(path).has_legacy
     with pytest.raises(LegacyFormatError):
-        tar.open(path, 'r', allow_legacy=False, **cipher['key'])
-    with tar.open(path, 'r', **cipher['key']) as t:
+        tar.open(path, 'r', **cipher['key'])
+    with tar.open(path, 'r', allow_legacy=True, **cipher['key']) as t:
         assert t.getnames() == ['empty']
 
 
@@ -472,9 +472,9 @@ def test_zstd_layer_format_options(cipher, tmp_path):
     with zstd.open(path, 'wb', format_version=0, **cipher['key']) as f:
         f.write(b'legacy zstd')
     with pytest.raises(LegacyFormatError), zstd.open(
-            path, 'rb', allow_legacy=False, **cipher['key']) as f:
+            path, 'rb', **cipher['key']) as f:
         f.read()
-    with zstd.open(path, 'rb', **cipher['key']) as f:
+    with zstd.open(path, 'rb', allow_legacy=True, **cipher['key']) as f:
         assert f.read() == b'legacy zstd'
 
 

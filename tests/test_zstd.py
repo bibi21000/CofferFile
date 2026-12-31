@@ -114,10 +114,12 @@ def test_crypt_zstd_tar_append(random_path, random_name, buff_size, file_size):
     os.unlink(dataf1)
     os.unlink(dataf2)
 
-    # Can't append to tar/bz2
-    with pytest.raises(io.UnsupportedOperation):
-        with TarZstdFernetFile(dataf, mode='a', fernet_key=key, chunk_size=buff_size) as ff:
-            ff.add(dataf3, 'file3%s.out'%random_name)
+    # Since 3.0 'a' rewrites the archive with its members
+    with TarZstdFernetFile(dataf, mode='a', fernet_key=key, chunk_size=buff_size) as ff:
+        ff.add(dataf3, 'file3%s.out'%random_name)
+    with TarZstdFernetFile(dataf, "r", fernet_key=key) as ff:
+        for name, expected in (('file1', ddataf1), ('file2', ddataf2), ('file3', ddataf3)):
+            assert ff.extractfile('%s%s.out' % (name, random_name)).read() == expected
 
     # ~ os.unlink(dataf3)
 

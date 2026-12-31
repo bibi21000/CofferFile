@@ -76,14 +76,14 @@ def test_forged_00_header_is_refused_with_an_authentication_error(cipher):
     """All ciphers, with and without allow_legacy, raise the same family of error."""
     forged = rewrite_headers(cipher.encrypt(PAYLOAD, chunk_size=CS), 0, 0)
     with pytest.raises(AuthenticationError):
-        cipher.decrypt(forged)
+        cipher.decrypt(forged, allow_legacy=True)
     chunks = split_chunks(forged)
     with pytest.raises(AuthenticationError):
-        cipher.decrypt(b"".join(chunks[:1] + chunks[2:-1]))
+        cipher.decrypt(b"".join(chunks[:1] + chunks[2:-1]), allow_legacy=True)
 
 
 def test_a_file_written_with_format_version_0_is_still_readable(cipher):
     """format_version=0 chunks of suite 1 carry a header copy with format word 0:
     they are read through the suite-1 path (checked header), not refused."""
     blob = cipher.encrypt(PAYLOAD, chunk_size=CS, format_version=0)
-    assert cipher.decrypt(blob) == PAYLOAD
+    assert cipher.decrypt(blob, allow_legacy=True) == PAYLOAD

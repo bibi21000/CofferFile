@@ -241,13 +241,16 @@ def test_nofollow_refuses_symlink_on_append_and_read(cipher, tmp_path):
 
 
 def test_default_still_follows_symlinks(cipher, tmp_path):
-    """Opt-in only: no change for existing callers."""
+    """Since 3.0 writing through a link is refused unless nofollow=False."""
     if os.name != "posix":
         pytest.skip("symlinks")
     real = str(tmp_path / "real.bin")
     link = str(tmp_path / "lnk.bin")
     os.symlink(real, link)
-    with _open(cipher, link, "wb") as f:
+    with pytest.raises(OSError):
+        _open(cipher, link, "wb")
+    assert not os.path.exists(real)
+    with _open(cipher, link, "wb", nofollow=False) as f:
         f.write(b"x")
     assert os.path.exists(real)
 

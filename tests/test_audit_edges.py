@@ -112,10 +112,10 @@ def test_reserved_header_words_are_refused():
     is then refused by this one ("newer release") instead of being silently misread."""
     cryptor = IdentityCryptor()
     payload = identity_chunk(cryptor, b"hello")[META_SIZE:]
-    ok = META_STRUCT.pack(len(payload), 1, 0, 0, 0, 0, 0, 0) + payload
+    ok = META_STRUCT.pack(len(payload), 2, 0, 0, 0, 0, 0, 0) + payload
     assert IdentityCryptor().decrypt(ok) == b"hello"
     for word in range(3, 8):
-        words = [len(payload), 1, 0, 0, 0, 0, 0, 0]
+        words = [len(payload), 2, 0, 0, 0, 0, 0, 0]
         words[word] = 1
         with pytest.raises(UnsupportedVersionError, match="reserved"):
             IdentityCryptor().decrypt(META_STRUCT.pack(*words) + payload)
@@ -124,7 +124,7 @@ def test_reserved_header_words_are_refused():
 def test_announced_size_equal_to_the_limit_waits_instead_of_failing():
     """A header announcing exactly max_chunk_size is inside the limit: the
     reader waits for the (missing) payload instead of refusing it."""
-    cryptor = IdentityCryptor(max_chunk_size=1000)
+    cryptor = IdentityCryptor(max_chunk_size=1000, allow_legacy=True)
     assert cryptor.decrypt(META_STRUCT.pack(1000, 0, 0, 0, 0, 0, 0, 0)) is None or True
     assert cryptor.unused_data is not None
     assert len(cryptor.unused_data) == META_SIZE

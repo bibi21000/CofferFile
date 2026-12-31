@@ -135,7 +135,7 @@ release-check:
 	@test -n "${VERSION}" || { echo "ERROR: no version found in pyproject.toml"; exit 1; }
 	@test "$$(git rev-parse --abbrev-ref HEAD)" = "main" \
 		|| { echo "ERROR: not on the main branch"; exit 1; }
-	-@test -z "$$(git status --porcelain)" \
+	@test -z "$$(git status --porcelain)" \
 		|| { echo "ERROR: the working tree is not clean:"; git status --short; exit 1; }
 	@git fetch --quiet origin main --tags
 	@test "$$(git rev-parse HEAD)" = "$$(git rev-parse origin/main)" \

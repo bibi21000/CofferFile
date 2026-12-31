@@ -17,7 +17,7 @@ Three things are versioned, independently (see [UPGRADING.md](UPGRADING.md)):
 
 | what | where | values |
 |------|-------|--------|
-| chunk format | header word 1 | 0 (legacy), 1 (current) |
+| chunk format | header word 1 | 0 (legacy), 1, 2 (current) |
 | cipher suite | header word 2 | 0 (releases before 2.0), 1 (current) |
 | key derivation profile | **nowhere** (not part of the format) | see [Key derivation](#key-derivation-is-not-part-of-the-format) |
 
@@ -25,7 +25,8 @@ Three things are versioned, independently (see [UPGRADING.md](UPGRADING.md)):
 |---------|----------------------|----------------------|-------|
 | before 1.0.0 | 0 | 0 | format 0, suite 0 |
 | 1.0.x | 1 | 0 | formats 0 and 1, suite 0 |
-| **2.0.0 - 2.1.0** | 1 | **1** | everything above, and suite 1 |
+| 2.0.0 - 2.1.0 | 1 | 1 | everything above, and suite 1 |
+| **3.x** | **2** | 1 | formats 1 and 2; format 0 only with `allow_legacy=True` |
 
 2.0.1 and 2.0.2 change nothing in the bytes: they read and write exactly what 2.0.0 does.
 The cipher suite a file gets depends on the **cipher package** too: `aesfile`, `fernetfile`
@@ -131,7 +132,7 @@ Reader rules for the suite word:
 The plaintext is the data. Chunks are independent: nothing prevents removing,
 reordering or duplicating them, or truncating the file at a chunk boundary.
 
-### Version 1 (current)
+### Version 1 (2.x, still read)
 
 The plaintext is `inner header (26 bytes) || data`:
 
@@ -164,7 +165,34 @@ into the middle of a stream.
 
 Cost: 26 bytes per chunk, plus one end-of-stream chunk per stream.
 
-## What an attacker without the key can and can not do
+### Version 2 (current)
+
+The plaintext is `inner header (34 bytes) || link (16 bytes, first chunk of a stream only) || data`:
+
+```
+offset size field
+0      1    version        always 2
+1      16   stream id      random, the same for all the chunks of a stream
+17     8    counter        u64 LE, 0 for the first chunk of the stream, +1 each chunk
+25     1    flags          bit 0 = FINAL, bit 1 = CONTEXT; other bits must be 0
+26     8    stream number  u64 LE, position of the stream in the file, from 0
+34     16   context        only when CONTEXT is set: SHA-256("cofferfile context\0" || context)[:16]
+34|50  16   link           only when counter is 0: stream id of the previous stream,
+                           16 zero bytes for the first one
+```
+
+A reader given a context requires CONTEXT and the same digest in every chunk; a reader without one
+refuses CONTEXT. The **anchor** is not stored: `"<number of streams>:<hex id of the last one>"`. A reader
+given one requires the stream of that number to have that id.
+
+Reader rules, on top of those of version 1: the first chunk of a stream must have the number
+of streams already read and the id of the last one; the other chunks must have the same
+number. A file can not mix format 2 chunks with format 0 or 1 chunks. To append, a writer
+reads the number and id from the final chunk at the end of the file.
+
+Cost: 34 bytes per chunk, 16 more per stream, plus one end-of-stream chunk per stream.
+
+
 
 With **suite 1** files (written by 2.0.0 or later; see the table above for the
 cipher packages), changing the format word, the suite
@@ -175,15 +203,15 @@ comes out visibly corrupted (the inner headers are in it) and without any check 
 the sequence. Use `allow_legacy=False` once all your files are rewritten: legacy
 chunks are then refused. Rewriting a file (read, write again) gives it suite 1.
 
-Documented limits, which hold for every suite:
+Limits:
 
-* A **whole stream** can be removed from, or replayed at the end of, a file made
-  of several streams (append mode): each stream is valid on its own.
-* A whole stream coming from **another file encrypted with the same key** can be
-  inserted between two streams, and streams can be reordered, so two files of a
-  directory can be swapped without detection. Streams are self-contained: if the
-  identity of a file matters, bind it yourself (store the name or the record id
-  in the data, or use a different key per file).
+* **Format 2:** the *last* streams of a file can be removed: what remains is a valid, older
+  file. Store `anchor` elsewhere and pass it back: it also detects a removal followed by appends.
+* **Format 2:** a whole file can be replaced by another file of the same key, or by an older
+  copy of itself. `context` prevents swapping files, `anchor` detects the older copy.
+* **Formats 0 and 1:** whole streams can be removed, replayed, reordered, or taken from
+  another file of the same key. Rewrite those files to get format 2. They are still accepted
+  by default (format 1) so an attacker who holds an old file of the same key can substitute it.
 * The reserved words (3 to 7) are not authenticated, with any cipher and any suite,
   but since 2.0.2 the readers refuse a chunk where one is not 0: a change is detected
   (`UnsupportedVersionError`, not `AuthenticationError`). 2.0.0 and 2.0.1 readers
@@ -193,12 +221,10 @@ Documented limits, which hold for every suite:
 
 ## Mixed files
 
-Chunks of different formats and suites can follow each other, e.g. a file written
-by 1.0.x to which 2.0.0 appended (`"ab"`): its first streams have suite 0, the
-last one suite 1. Each chunk is read with its own suite. A release which does not
-know suite 1 (any 1.0.x) raises `UnsupportedVersionError` when it reaches the
-first suite 1 chunk: **appending with 2.0.0 to a file makes it unreadable by
-1.0.x**. `cofferfile.read_format_info(path)` tells which formats and suites a
+Formats 0 and 1 can follow each other in a file; format 2 can not be mixed with them.
+2.x releases can not read format 2. Appending with 3.0 to a format 1 file is refused unless
+you pass `format_version=1` (it stays readable by 2.x); else read it and write it again.
+`cofferfile.read_format_info(path)` tells which formats and suites a
 file contains, without the key.
 
 ## Key derivation is not part of the format

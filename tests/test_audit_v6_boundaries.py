@@ -205,10 +205,10 @@ def test_permissions_just_outside_the_range_are_refused_before_anything_is_creat
 
 
 def test_close_closes_the_file_object_given_by_the_caller():
-    """Characterisation (v6-C-12): gzip does not close a ``fileobj``, EncryptFile does."""
+    """Since 3.0 (v6-C-12), like gzip: the caller's file object stays open."""
     sink = io.BytesIO()
     EncryptFile(fileobj=sink, mode="wb", cryptor="plain").close()
-    assert sink.closed
+    assert not sink.closed
 
 
 # --------------------------------------------------------------------------------------
