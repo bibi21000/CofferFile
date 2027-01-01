@@ -1,0 +1,23 @@
+[project]
+name = "cofferfile-tests"
+version = "3.0.0"
+description = "Contract and backward compatibility tests of the cofferfile cipher packages."
+readme = "README.md"
+requires-python = ">= 3.11"
+license = "MIT"
+authors = [{name = "bibi21000", email = "bibi21000@gmail.com"}]
+# The contract checks format details: it follows cofferfile exactly.
+dependencies = ["cofferfile==3.0.0", "pytest", "pyzstd", "filelock"]
+
+[project.urls]
+HomePage = "https://github.com/bibi21000/CofferFile"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.sdist]
+include = ["/cofferfile_tests"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["cofferfile_tests"]

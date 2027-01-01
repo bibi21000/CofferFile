@@ -16,10 +16,10 @@ from pathlib import Path
 TESTS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(TESTS))
 
-import bootstrap  # noqa: E402,F401
-import legacy_cases as lc  # noqa: E402
+import bootstrap  # noqa: F401
+import legacy_cases as lc
 
-import cofferfile  # noqa: E402
+import cofferfile
 
 if hasattr(cofferfile, "CURRENT_FORMAT_VERSION"):
     sys.exit("This release writes a versioned format: run with COFFER_SRC=<original sources>")

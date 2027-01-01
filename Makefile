@@ -12,6 +12,7 @@ venv:
 	${PYTHON} -m venv venv
 	./venv/bin/pip install -e .
 	./venv/bin/pip install -e .[test]
+	./venv/bin/pip install -e ./cofferfile-tests
 	./venv/bin/pip install -e .[build]
 	./venv/bin/pip install -e .[doc]
 #~ 	./venv/bin/pip install .[zstd]

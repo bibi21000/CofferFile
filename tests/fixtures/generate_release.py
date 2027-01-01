@@ -26,17 +26,17 @@ from pathlib import Path
 TESTS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(TESTS))
 
-import legacy_cases as lc  # noqa: E402
+import legacy_cases as lc
 
-MAJORS = {"release_1x": 1, "release_2_0": 2}
-if len(sys.argv) != 2 or sys.argv[1] not in MAJORS:
+VERSIONS = {"release_1x": "1.", "release_2_0": "2.0.", "release_2_1": "2.1."}
+if len(sys.argv) != 2 or sys.argv[1] not in VERSIONS:
     sys.exit(__doc__)
 release = sys.argv[1]
-major = MAJORS[release]
+prefix = VERSIONS[release]
 
 installed = importlib.metadata.version("cofferfile")
-if int(installed.split(".")[0]) != major:
-    sys.exit(f"cofferfile {installed} is installed: {release} needs a {major}.x release")
+if not installed.startswith(prefix):
+    sys.exit(f"cofferfile {installed} is installed: {release} needs a {prefix}x release")
 
 OUT = lc.FIXTURES.parent / release
 

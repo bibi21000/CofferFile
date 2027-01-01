@@ -63,6 +63,9 @@ derivation profiles do not change.
 
 - `tests/test_audit_v9_fixes.py`.
 
+- New development package `cofferfile-tests`: the contract and backward compatibility tests shared by the
+  cipher packages, with the golden files, now including those of 2.1.0.
+
 
 ## [2.1.0] - 2026/12/27
 

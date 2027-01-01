@@ -11,7 +11,7 @@ Three independent things are versioned:
 
 | what                    | where stored            | written by default | read          |
 |-------------------------|-------------------------|--------------------|---------------|
-| chunk format (integrity of the sequence) | header word 1 of every chunk | `CURRENT_FORMAT_VERSION` (1) | all versions |
+| chunk format (integrity of the sequence) | header word 1 of every chunk | `CURRENT_FORMAT_VERSION` (2) | all versions |
 | cipher suite (algorithm, nonce layout, header authentication...) | header word 2 of every chunk | `Cryptor.SUITE_VERSION` (1 for aes, fernet, nacl and tink) | all versions |
 | key derivation profile  | **nowhere** - your application keeps it | strongest profile | all profiles, `derive(profile=n)` |
 
@@ -632,23 +632,20 @@ If the key format changes (e.g. a new key length), validate it in the cryptor's
 
 ### Golden files
 
-Three sets of files, all committed and **never regenerated**, one per generation
-of files in the wild (test keys only, described in `tests/legacy_cases.py`):
+Committed and **never regenerated** (test keys only, see `cofferfile-tests/cofferfile_tests/cases.py`). They are
+shipped in the `cofferfile-tests` package, and `cofferfile_tests.CompatContract` reads them in every cipher package.
 
-| directory | written by | chunk format / suite | tests |
-|-----------|-----------|----------------------|-------|
-| `tests/fixtures/legacy_v0/` | the original release (before 1.0) | 0 / 0 | `test_compat_legacy.py` |
-| `tests/fixtures/release_1x/` | the published 1.0.x packages | 1 / 0 | `test_compat_releases.py` |
-| `tests/fixtures/release_2_0/` | 2.0.0 | 1 / 1 | `test_compat_releases.py` |
+| directory of `cofferfile-tests/cofferfile_tests/fixtures/` | written by | chunk format / suite |
+|---|---|---|
+| `legacy_v0/` | the original release (before 1.0) | 0 / 0 |
+| `release_1x/` | the published 1.0.x packages | 1 / 0 |
+| `release_2_0/` | 2.0.0 | 1 / 1 |
+| `release_2_1/` | 2.1.0 | 1 / 1 |
 
-`release_1x` and `release_2_0` are made with `tests/fixtures/generate_release.py`,
-run in a clean environment where the **released** packages are installed (it
-refuses any other major version, and a directory which already holds files);
-`RELEASE.txt` records the versions. For a new format or suite, add a sibling
-directory (`release_2_1/`, `release_3_0/`...) from the release which introduces it,
-extend `SUITE` in `tests/test_compat_releases.py`, and keep the older directories.
-`legacy_v0` was written by `tests/fixtures/generate_legacy.py`, which only runs on
-the original sources.
+The `release_*` files are made with `tests/fixtures/generate_release.py <directory>` in a clean
+environment holding the **published** packages; move the new directory to the fixtures above and add it
+to `RELEASES` in `cofferfile-tests/cofferfile_tests/__init__.py`. Do it for `release_3_0` once 3.0.0 is published.
+`legacy_v0` was written by `tests/fixtures/generate_legacy.py`, which only runs on the original sources.
 
 ### Checklist before a release which changes anything persistent
 
@@ -661,7 +658,8 @@ the original sources.
 - [ ] `FORMAT.md` and this file describe the change.
 - [ ] The version number was bumped in `pyproject.toml`, and the `cofferfile>=`
       bound of every cipher package matches the release which provides what they
-      need. Publish `cofferfile` first, then the cipher packages.
+      need. Publish `cofferfile` first, then `cofferfile-tests` (same version),
+      then the cipher packages.
 - [ ] The planned hardening items of [AUDITS.md](AUDITS.md) which ship in this
       release are implemented, documented above and in the release notes.
 - [ ] The release notes say which readers must be upgraded first.

@@ -38,7 +38,7 @@ https://github.com/bibi21000/TinkFile or https://github.com/bibi21000/AesFile fo
   [known issues](https://github.com/bibi21000/CofferFile/blob/main/SECURITY.md#known-issues).
 * Extracting an untrusted tar archive needs a recent Python (3.10.22, 3.11.17, 3.12.15, 3.13.16,
   3.14.9 or later, and always the latest patch release): the `tarfile` filters have been bypassed
-  repeatedly. Python 3.9 has no upstream fix and always warns.
+  repeatedly.
 
 Look at documentation : https://bibi21000.github.io/CofferFile.
 
