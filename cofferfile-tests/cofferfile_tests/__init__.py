@@ -17,6 +17,7 @@ the tests of its package.
 """
 import base64
 import importlib
+import inspect
 import io
 import os
 import shutil
@@ -46,7 +47,7 @@ __all__ = ["CipherContract", "CipherSpec", "CompatContract"]
 
 #: release directory -> (chunk format, cipher suite) of its files
 RELEASES = {"legacy_v0": (0, 0), "release_1x": (1, 0), "release_2_0": (1, 1),
-    "release_2_1": (1, 1)}
+    "release_2_1": (1, 1), "release_3_0": (2, 1)}
 
 
 @dataclass(frozen=True)
@@ -136,11 +137,19 @@ class CipherContract(_Base):
     @pytest.mark.parametrize("size", [0, 1, 99, 100, 101, 201, 5000])
     def test_roundtrip_around_the_chunk_size(self, size):
         data = os.urandom(size)
-        blob = self.encrypt(data, chunk_size=100)
+        blob = self.encrypt(data, chunk_size=100, write_buffer_size=100)
         assert self.decrypt(blob) == data
         info = read_format_info(io.BytesIO(blob))
         assert info.format_versions == (2,)
         assert info.suite_versions == (1,)
+
+    def test_open_accepts_the_arguments_of_the_constructor(self):
+        constructor = inspect.signature(getattr(self.spec.package,
+            cases.FILE[self.spec.name]).__init__).parameters
+        accepted = inspect.signature(self.spec.package.open).parameters
+        missing = {name for name, p in constructor.items()
+            if p.kind is not p.VAR_KEYWORD} - set(accepted) - {"self", "fileobj"}
+        assert not missing
 
     def test_text_mode(self, tmp_path):
         with self.spec.package.open(tmp_path / "f", "wt", encoding="utf-8", **self.spec.kw) as f:
@@ -363,6 +372,11 @@ class CipherContract(_Base):
                         for member in t.getmembers():
                             t.extractfile(member).read()
 
+    def test_invalid_key(self):
+        bad = "{not a keyset" if self.spec.name == "tink" else b"not a key"
+        with pytest.raises(ValueError):
+            self.spec.package.open(io.BytesIO(), "wb", **{cases.KEY_ARG[self.spec.name]: bad})
+
     # -- zstd and tar ------------------------------------------------------------
     def test_zstd_roundtrip_and_append(self, tmp_path):
         pytest.importorskip("pyzstd")
@@ -475,6 +489,13 @@ class CompatContract(_Base):
         blob = _set_word(Path(path).read_bytes(), word, value)
         with pytest.raises((AuthenticationError, UnsupportedVersionError)):
             self.decrypt(blob, allow_legacy=True)
+
+    def test_golden_file_bound_to_a_context(self, tmp_path):
+        src = cases.FIXTURES.parent / "release_3_0" / f"{self.spec.name}_context.bin"
+        assert self.decrypt(src.read_bytes(), context=cases.CONTEXT) == cases.CONTEXT_DATA
+        for context in (None, "another"):
+            with pytest.raises(CofferError):
+                self.decrypt(src.read_bytes(), context=context)
 
     # -- migration and passwords -------------------------------------------------
     @pytest.mark.parametrize("release", list(RELEASES))

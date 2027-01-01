@@ -140,3 +140,9 @@ def kdf_value(name, material):
 
 CRYPTOR = {"aes": "AesCryptor", "fernet": "FernetCryptor", "nacl": "NaclCryptor",
     "tink": "TinkCryptor"}
+
+FILE = {"aes": "AesFile", "fernet": "FernetFile", "nacl": "NaclFile", "tink": "TinkFile"}
+
+#: content of <module>_context.bin (format 2)
+CONTEXT = "cofferfile-tests/context"
+CONTEXT_DATA = b"bound to a context\n"

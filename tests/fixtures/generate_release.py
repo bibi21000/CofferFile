@@ -28,7 +28,7 @@ sys.path.insert(0, str(TESTS))
 
 import legacy_cases as lc
 
-VERSIONS = {"release_1x": "1.", "release_2_0": "2.0.", "release_2_1": "2.1."}
+VERSIONS = {"release_1x": "1.", "release_2_0": "2.0.", "release_2_1": "2.1.", "release_3_0": "3.0."}
 if len(sys.argv) != 2 or sys.argv[1] not in VERSIONS:
     sys.exit(__doc__)
 release = sys.argv[1]
@@ -75,6 +75,12 @@ OUT.mkdir(parents=True, exist_ok=True)
 for item in lc.all_fixtures():
     write(*item)
     print("written", lc.fixture_path(*item, release).name)
+if release >= "release_3":
+    for module in lc.MODULES:
+        pkg = importlib.import_module(lc.PACKAGE[module])
+        with pkg.open(OUT / f"{module}_context.bin", "wb", context=lc.CONTEXT,
+                **{lc.KEY_ARG[module]: lc.key_for(module)}) as f:
+            f.write(lc.CONTEXT_DATA)
 versions = {m: importlib.metadata.version(lc.PACKAGE[m]) for m in lc.MODULES}
 (OUT / "RELEASE.txt").write_text(
     f"cofferfile {installed}\n" + "".join(f"{lc.PACKAGE[m]} {v}\n" for m, v in versions.items()))

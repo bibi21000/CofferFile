@@ -641,10 +641,11 @@ shipped in the `cofferfile-tests` package, and `cofferfile_tests.CompatContract`
 | `release_1x/` | the published 1.0.x packages | 1 / 0 |
 | `release_2_0/` | 2.0.0 | 1 / 1 |
 | `release_2_1/` | 2.1.0 | 1 / 1 |
+| `release_3_0/` | 3.0.0 before publication: the frozen format 2 | 2 / 1 |
 
 The `release_*` files are made with `tests/fixtures/generate_release.py <directory>` in a clean
 environment holding the **published** packages; move the new directory to the fixtures above and add it
-to `RELEASES` in `cofferfile-tests/cofferfile_tests/__init__.py`. Do it for `release_3_0` once 3.0.0 is published.
+to `RELEASES` in `cofferfile-tests/cofferfile_tests/__init__.py`.
 `legacy_v0` was written by `tests/fixtures/generate_legacy.py`, which only runs on the original sources.
 
 ### Checklist before a release which changes anything persistent
