@@ -100,3 +100,43 @@ def all_fixtures():
         for layer, cases in CASES.items():
             for case in cases:
                 yield module, layer, case
+
+
+# Known answers of derive(): a change here means that existing password keys are lost.
+# Profile 1 (and 2 for aes and nacl) come from the original release.
+KDF_PASSWORD = "correct horse battery staple"
+KDF_SALT = bytes(range(16))
+KDF_KEYS = {
+    "aes": {
+        1: "d7590aca2c9801cf06eeba772a69dc31",
+        2: "1b2946da71f41179e83b99dc33842d15741b87c4121c8c7f3781c1df864fb58b",
+        3: "1ee6985048dad4565c63afa1a254e70c8d7efbfe4838a4aec902fd55ea43fd77",
+    },
+    "fernet": {
+        1: "9wlwvEFs1YfRpU4LEOGpEIF_0VLDDjcs7ON-W7ZqSDk=",
+        2: "RGU5vVxbHszlbyEg2HxkklOVtLsgFtk2nhfmegos2Ns=",
+    },
+    "nacl": {
+        1: "c183a2fb17050f4ba14c06629ab49ccecbc8b5a8db588d65c909ef6a592c5be3",
+        2: "aad608b5866cef907f47d5cae529ed01a91301c92c5d5fef46e1a65e394e5742",
+        3: "6639864d6679bf2432095781f836ceb2df8a203ccac3ca65e44ed243a899ab70",
+    },
+    "tink": {  # "value" field of the keyset: b64(b"\\x1a\\x20" + key)
+        1: "GiDXWQrKLJgBzwbuuncqadwxzjhiWR2WUirE5rumrR8xpQ==",
+        2: "GiAe5phQSNrUVlxjr6GiVOcMjX77/kg4pK7JAv1V6kP9dw==",
+    },
+}
+
+
+def kdf_value(name, material):
+    """What derive() returned, in the form of KDF_KEYS."""
+    if name == "tink":
+        import json
+        return json.loads(material)["key"][0]["keyData"]["value"]
+    if name == "fernet":
+        return material.decode() if isinstance(material, bytes) else material
+    return material.hex()
+
+
+CRYPTOR = {"aes": "AesCryptor", "fernet": "FernetCryptor", "nacl": "NaclCryptor",
+    "tink": "TinkCryptor"}

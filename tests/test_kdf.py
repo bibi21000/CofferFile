@@ -7,30 +7,21 @@
 * The default is the strongest profile.
 """
 import importlib
-import json
 
 import pytest
+from cofferfile_tests.cases import KDF_KEYS, KDF_PASSWORD, KDF_SALT, kdf_value
 
 import cofferfile
 from cofferfile import KdfProfiles, UnsupportedVersionError
 
-PASSWORD = "correct horse battery staple"
-SALT = bytes(range(16))
+PASSWORD = KDF_PASSWORD
+SALT = KDF_SALT
 
-TINK_VALUE = {  # "value" field of the keyset: b64(b"\x1a\x20" + key)
-    1: "GiDXWQrKLJgBzwbuuncqadwxzjhiWR2WUirE5rumrR8xpQ==",
-    2: "GiAe5phQSNrUVlxjr6GiVOcMjX77/kg4pK7JAv1V6kP9dw==",
-}
-
-# module -> (package, class, backend, {profile: expected key}, frozen profiles, default)
+# module -> (package, class, backend, {profile: expected key, see cases.py}, frozen profiles, default)
 MODULES = {
     "aes": dict(
         package="aesfile", cls="AesCryptor", backend="Crypto", default=3,
-        keys={  # profile 1 and 2 come from the original release
-            1: "d7590aca2c9801cf06eeba772a69dc31",
-            2: "1b2946da71f41179e83b99dc33842d15741b87c4121c8c7f3781c1df864fb58b",
-            3: "1ee6985048dad4565c63afa1a254e70c8d7efbfe4838a4aec902fd55ea43fd77",
-        },
+        keys=KDF_KEYS["aes"],
         frozen={
             1: dict(key_len=16, N=2 ** 14, r=8, p=1, salt_len=16),
             2: dict(key_len=32, N=2 ** 17, r=8, p=1, salt_len=16),
@@ -38,21 +29,14 @@ MODULES = {
         }),
     "fernet": dict(
         package="fernetfile", cls="FernetCryptor", backend="cryptography", default=2,
-        keys={
-            1: "9wlwvEFs1YfRpU4LEOGpEIF_0VLDDjcs7ON-W7ZqSDk=",
-            2: "RGU5vVxbHszlbyEg2HxkklOVtLsgFtk2nhfmegos2Ns=",
-        },
+        keys=KDF_KEYS["fernet"],
         frozen={
             1: dict(key_len=32, iterations=1, lanes=4, memory_cost=65536, salt_len=16),
             2: dict(key_len=32, iterations=3, lanes=4, memory_cost=262144, salt_len=16),
         }),
     "nacl": dict(
         package="naclfile", cls="NaclCryptor", backend="nacl", default=3,
-        keys={
-            1: "c183a2fb17050f4ba14c06629ab49ccecbc8b5a8db588d65c909ef6a592c5be3",
-            2: "aad608b5866cef907f47d5cae529ed01a91301c92c5d5fef46e1a65e394e5742",
-            3: "6639864d6679bf2432095781f836ceb2df8a203ccac3ca65e44ed243a899ab70",
-        },
+        keys=KDF_KEYS["nacl"],
         frozen={
             1: dict(algo="argon2i", ops=8, mem=536870912, key_len=32, salt_len=16),
             2: dict(algo="argon2id", ops=3, mem=268435456, key_len=32, salt_len=16),
@@ -60,7 +44,7 @@ MODULES = {
         }),
     "tink": dict(
         package="tinkfile", cls="TinkCryptor", backend="tink", default=2,
-        keys={1: TINK_VALUE[1], 2: TINK_VALUE[2]},
+        keys=KDF_KEYS["tink"],
         frozen={
             1: dict(N=2 ** 14, r=8, p=1, key_len=32, salt_len=16),
             2: dict(N=2 ** 18, r=8, p=1, key_len=32, salt_len=16),
@@ -76,21 +60,12 @@ def kdf(request):
     return spec
 
 
-def _key(spec, material):
-    """Normalise what derive() returns to something comparable."""
-    if spec["name"] == "tink":
-        return json.loads(material)["key"][0]["keyData"]["value"]
-    if isinstance(material, bytes) and spec["name"] == "fernet":
-        return material.decode()
-    return material.hex() if isinstance(material, bytes) else material
-
-
 def test_every_profile_reproduces_its_known_key(kdf):
     """profiles 1 and 2 (aes, nacl) / 1 (fernet, tink) = the original releases."""
     for profile, expected in kdf["keys"].items():
         salt, material = kdf["cryptor"].derive(PASSWORD, SALT, profile=profile)
         assert salt == SALT
-        assert _key(kdf, material) == expected, f"profile {profile} changed: old keys are lost!"
+        assert kdf_value(kdf["name"], material) == expected, f"profile {profile} changed: old keys are lost!"
 
 
 def test_profiles_are_frozen(kdf):

@@ -15,12 +15,14 @@ In a cipher package, ``tests/test_contract.py``::
 Install ``cofferfile-tests`` (development only). Only what is specific to a cipher stays in
 the tests of its package.
 """
+import base64
 import importlib
 import io
 import os
 import shutil
 import struct
 import tarfile
+from array import array
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,7 +30,7 @@ from typing import ClassVar
 
 import pytest
 
-from cofferfile import META_SIZE, read_format_info
+from cofferfile import META_SIZE, cli, read_format_info
 from cofferfile.errors import (
     AuthenticationError,
     CofferError,
@@ -75,10 +77,8 @@ class CipherSpec:
         if self.name in ("aes", "nacl"):
             key = raw
         elif self.name == "fernet":
-            import base64
             key = base64.urlsafe_b64encode(raw)
         else:
-            import base64
             old = base64.b64encode(b"\x1a\x20" + cases.RAW_KEY).decode()
             key = key.replace(old, base64.b64encode(b"\x1a\x20" + raw).decode())
         return {cases.KEY_ARG[self.name]: key}
@@ -269,6 +269,100 @@ class CipherContract(_Base):
         with pytest.raises(IntegrityError):
             self.get(path, context="a", anchor=anchor)
 
+    # -- limits ------------------------------------------------------------------
+    def test_truncation_at_every_offset(self):
+        blob = self.encrypt(b"hello world" * 3, chunk_size=10)
+        for size in range(len(blob)):
+            with pytest.raises(CofferError):
+                self.decrypt(blob[:size])
+
+    def test_every_modified_byte_is_refused_or_harmless(self):
+        data = b"hello world" * 3
+        blob = self.encrypt(data, chunk_size=10)
+        for offset in range(len(blob)):
+            bad = bytearray(blob)
+            bad[offset] ^= 1
+            try:
+                result = self.decrypt(bytes(bad))
+            except CofferError:
+                continue
+            # Fernet: the unused bits of the base64 text can change
+            assert self.spec.name == "fernet" and result == data, offset
+
+    def test_huge_chunk_length_is_refused_before_reading_it(self):
+        blob = _set_word(self.encrypt(b"data"), 0, 2**32 - 1)
+        with pytest.raises(ValueError, match="too large"):
+            self.decrypt(blob)
+
+    @pytest.mark.parametrize("chunk_size", [0, -1, 1.5, 2**25 + 1])
+    def test_invalid_chunk_size(self, chunk_size):
+        with pytest.raises(ValueError, match="chunk_size"):
+            self.encrypt(b"data", chunk_size=chunk_size)
+
+    def test_empty_file(self, tmp_path):
+        path = tmp_path / "f"
+        path.write_bytes(b"")
+        with pytest.raises(CofferError):
+            self.get(path)
+        self.put(path, b"x", "ab")
+        assert self.get(path) == b"x"
+
+    def test_seek_at_chunk_boundaries(self):
+        data = bytes(range(256)) * 4
+        blob = self.encrypt(data, chunk_size=100)
+        with self.spec.package.open(io.BytesIO(blob), "rb", **self.spec.kw) as f:
+            for position in (99, 100, 101, 0, 1023, 1024, 5000):
+                f.seek(position)
+                assert f.read(3) == data[position:position + 3]
+
+    def test_write_counts_bytes_not_items(self):
+        items = array("I", range(100))
+        buf = io.BytesIO()
+        with self.spec.package.open(buf, "wb", chunk_size=64, **self.spec.kw) as f:
+            assert f.write(items) == len(items) * items.itemsize
+        assert self.decrypt(buf.getvalue()) == items.tobytes()
+
+    def test_write_after_close(self):
+        f = self.spec.package.open(io.BytesIO(), "wb", **self.spec.kw)
+        f.close()
+        f.close()
+        with pytest.raises(ValueError):
+            f.write(b"x")
+
+    @pytest.mark.parametrize("context", ["", b""])
+    def test_empty_context_is_refused(self, context):
+        with pytest.raises(ValueError, match="context"):
+            self.encrypt(b"data", context=context)
+
+    @pytest.mark.parametrize("key", [None, b""])
+    def test_missing_key(self, key):
+        with pytest.raises(ValueError):
+            self.spec.package.open(io.BytesIO(), "wb",
+                **{cases.KEY_ARG[self.spec.name]: key})
+
+    @pytest.mark.parametrize("layer", ["zstd", "tar"])
+    def test_truncated_zstd_and_tar(self, tmp_path, layer):
+        pytest.importorskip("pyzstd")
+        module, path = self.spec.module(layer), tmp_path / "f"
+        data = os.urandom(200_000)
+        if layer == "zstd":
+            with module.open(path, "wb", **self.spec.kw) as f:
+                f.write(data)
+        else:
+            with module.open(path, "w", **self.spec.kw) as t:
+                _add(t, "a", data)
+        blob = path.read_bytes()
+        for size in (len(blob) // 2, len(blob) - 40):
+            path.write_bytes(blob[:size])
+            with pytest.raises(CofferError):
+                if layer == "zstd":
+                    with module.open(path, "rb", **self.spec.kw) as f:
+                        f.read()
+                else:
+                    with module.open(path, "r", **self.spec.kw) as t:
+                        for member in t.getmembers():
+                            t.extractfile(member).read()
+
     # -- zstd and tar ------------------------------------------------------------
     def test_zstd_roundtrip_and_append(self, tmp_path):
         pytest.importorskip("pyzstd")
@@ -381,3 +475,29 @@ class CompatContract(_Base):
         blob = _set_word(Path(path).read_bytes(), word, value)
         with pytest.raises((AuthenticationError, UnsupportedVersionError)):
             self.decrypt(blob, allow_legacy=True)
+
+    # -- migration and passwords -------------------------------------------------
+    @pytest.mark.parametrize("release", list(RELEASES))
+    def test_golden_file_converted_by_cofferf(self, tmp_path, release):
+        path = self.golden(tmp_path, release, "plain", "multi")
+        key = cases.key_for(self.spec.name)
+        key = key.encode() if isinstance(key, str) else key
+        key_file = tmp_path / "key"
+        key_file.write_bytes(key)
+        args = ["convert", "--cipher", self.spec.name, "--key-file", str(key_file)]
+        if release == "legacy_v0":
+            args.append("--allow-legacy")
+        assert not cli.main([*args, str(path)])
+        assert read_format_info(path).format_versions == (2,)
+        assert self.get(path) == self.expected("plain", "multi")
+
+    # the profiles need up to 512 MiB: one at a time
+    @pytest.mark.xdist_group("kdf")
+    @pytest.mark.parametrize("profile", [1, 2, 3])
+    def test_known_derived_key(self, profile):
+        expected = cases.KDF_KEYS[self.spec.name]
+        if profile not in expected:
+            pytest.skip("no such profile")
+        cryptor = getattr(self.spec.package, cases.CRYPTOR[self.spec.name])
+        _, material = cryptor.derive(cases.KDF_PASSWORD, cases.KDF_SALT, profile=profile)
+        assert cases.kdf_value(self.spec.name, material) == expected[profile]
