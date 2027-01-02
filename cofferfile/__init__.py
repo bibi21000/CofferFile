@@ -1212,6 +1212,19 @@ class _TextFile(AbortOnErrorMixin, io.TextIOWrapper):
 
     _encrypted_attr = 'buffer'
 
+    def close(self):
+        """Flush and close. If the flush fails or is interrupted, the file is
+        aborted: ``TextIOWrapper.close()`` closes the buffer anyway, which would
+        seal (and, with ``atomic=True``, commit) partial data."""
+        try:
+            if not self.closed:
+                self.flush()
+        except BaseException:
+            self.abort()
+            raise
+        finally:
+            super().close()
+
 
 class _WriteBufferStream(io.RawIOBase):
     """Minimal object to pass WriteBuffer flushes into CofferFile"""

@@ -252,6 +252,27 @@ class CipherContract(_Base):
         assert self.get(path) == b"old"
         assert list(tmp_path.iterdir()) == [path]
 
+    @pytest.mark.parametrize("layer", ["plain", "zstd"])
+    def test_failed_flush_in_text_mode_keeps_the_previous_file(self, tmp_path, layer):
+        if layer == "zstd":
+            pytest.importorskip("pyzstd")
+        module = self.spec.package if layer == "plain" else self.spec.module(layer)
+        path = tmp_path / "f"
+        with module.open(path, "wt", encoding="ascii", **self.spec.kw) as f:
+            f.write("old")
+        before = path.read_bytes()
+        stream = module.open(path, "wt", encoding="ascii", atomic=True, **self.spec.kw)
+        stream.write("new")
+
+        def interrupted(*args):
+            raise KeyboardInterrupt
+
+        stream.buffer.flush = interrupted
+        with pytest.raises(KeyboardInterrupt):
+            stream.close()
+        assert path.read_bytes() == before
+        assert list(tmp_path.iterdir()) == [path]
+
     def test_the_file_object_of_the_caller_stays_open(self):
         buf = io.BytesIO()
         with self.spec.package.open(buf, "wb", **self.spec.kw) as f:

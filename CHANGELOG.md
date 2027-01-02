@@ -67,6 +67,8 @@ derivation profiles do not change.
 - `cofferfile-tests` also checks limits, `cofferf convert` and the derived keys.
 - New development package `cofferfile-tests`: the contract and backward compatibility tests shared by the
   cipher packages, with the golden files, now including those of 2.1.0.
+- Fixed: in text mode, a `close()` whose flush failed or was interrupted sealed the partial data
+  (and, with `atomic=True`, replaced the previous file). The file is now aborted.
 
 
 ## [2.1.0] - 2026/12/27
