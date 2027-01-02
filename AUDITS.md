@@ -40,8 +40,8 @@ reports by the engine's finding IDs (`F-n` for report v1.0, `v2-C-n` for report 
 
 | ID | Severity | Finding | State |
 |---|---|---|---|
-| v11-C-1 | Low | `_lock_for_append` silently returns `None` on `OSError` (file system without locking), allowing appends without locking. | **Open** |
-| v11-C-2 | Low | Atomic write temp file names use only 8 random characters. | **Open** |
+| v11-C-1 | Low | `_lock_for_append` silently returns `None` on `OSError` (file system without locking), allowing appends without locking. | **Closed** (2027-01-02 — Vibe Code, mistral-5-0-nano): now raises on unexpected OSErrors, only returns `None` for ENOSYS/EOPNOTSUPP |
+| v11-C-2 | Low | Atomic write temp file names use only 8 random characters. | **Closed** (2027-01-02 — Vibe Code, mistral-5-0-nano): increased to 12 characters |
 | v11-C-3 | Info | KDF profiles have high costs (256 MiB). DoS possible but `MAX_KDF_COST` ceiling exists. | **Mitigated** |
 | v11-C-4 | Info | Reserved header words checked but not AEAD-authenticated. Format 2 chaining provides integrity. | **Accepted** |
 

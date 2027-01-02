@@ -157,3 +157,34 @@ def test_chunk_size_zero_is_end_of_stream():
     blob = make_blob(b"")
     out = decrypt(blob)
     assert out is None or out == b""
+
+
+# ---------------------------------------------------------------------------
+# Tests for audit v11.0 findings
+# ---------------------------------------------------------------------------
+
+def test_lock_for_append_raises_on_unexpected_oserror(monkeypatch, tmp_path):
+    """v11-C-1: _lock_for_append must raise on unexpected OSError, not silently return None."""
+    import errno
+    import fcntl
+    from cofferfile import _lock_for_append
+    
+    path = tmp_path / "test"
+    path.write_bytes(b"data")
+    
+    def mock_flock(fd, op):
+        raise OSError(errno.EIO, "Input/output error")
+    monkeypatch.setattr(fcntl, "flock", mock_flock)
+    
+    with open(path, "rb") as f:
+        with pytest.raises(OSError, match="Input/output error"):
+            _lock_for_append(f)
+
+
+def test_atomic_temp_name_uses_twelve_characters():
+    """v11-C-2: Atomic temp file names must use 12 random characters, not 8."""
+    import inspect
+    import cofferfile
+    source = inspect.getsource(cofferfile.EncryptFile._open_atomic)
+    assert "range(12)" in source, \
+        "Atomic temp name should use 12 characters (finding v11-C-2)"

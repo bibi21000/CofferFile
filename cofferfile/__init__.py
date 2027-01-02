@@ -315,9 +315,14 @@ def _lock_for_append(fileobj):
         os.close(fd)
         raise BlockingIOError(errno.EWOULDBLOCK,
             "Another writer is appending to this file") from None
-    except OSError:
+    except OSError as exc:
         os.close(fd)
-        return None  # a file system without locks
+        # Only silently skip when the file system genuinely does not support
+        # locking (ENOSYS, EOPNOTSUPP, ENOTSUP). Other OSErrors are unexpected
+        # and must be surfaced (finding v11-C-1).
+        if exc.errno in (errno.ENOSYS, errno.EOPNOTSUPP, getattr(errno, "ENOTSUP", errno.EOPNOTSUPP)):
+            return None
+        raise
     return fd
 
 
@@ -1875,7 +1880,7 @@ class EncryptFile(BaseStream):
                  | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_CLOEXEC', 0))
         mode = 0o600 if permissions is None else permissions
         for _ in range(100):
-            name = ''.join(secrets.choice(_ATOMIC_ALPHABET) for _ in range(8))
+            name = ''.join(secrets.choice(_ATOMIC_ALPHABET) for _ in range(12))
             tmp = os.path.join(directory, '.coffer-' + name + '.tmp')
             try:
                 fd = os.open(tmp, flags, mode)
