@@ -41,4 +41,3 @@ https://github.com/bibi21000/TinkFile or https://github.com/bibi21000/AesFile fo
   repeatedly.
 
 Look at documentation : https://bibi21000.github.io/CofferFile.
-
