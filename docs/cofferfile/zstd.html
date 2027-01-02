@@ -48,6 +48,27 @@
             <li>
                     <a class="function" href="#clean_level_or_option">clean_level_or_option</a>
             </li>
+            <li>
+                    <a class="class" href="#ZstdCofferFile">ZstdCofferFile</a>
+                            <ul class="memberlist">
+                        <li>
+                                <a class="function" href="#ZstdCofferFile.__init__">ZstdCofferFile</a>
+                        </li>
+                        <li>
+                                <a class="variable" href="#ZstdCofferFile.coffer_class">coffer_class</a>
+                        </li>
+                        <li>
+                                <a class="variable" href="#ZstdCofferFile.anchor">anchor</a>
+                        </li>
+                        <li>
+                                <a class="function" href="#ZstdCofferFile.close">close</a>
+                        </li>
+                </ul>
+
+            </li>
+            <li>
+                    <a class="function" href="#open_zstd">open_zstd</a>
+            </li>
     </ul>
 
 
@@ -71,69 +92,154 @@
 
                         <label class="view-source-button" for="mod-zstd-view-source"><span>View Source</span></label>
 
-                        <div class="pdoc-code codehilite"><pre><span></span><span id="L-1"><a href="#L-1"><span class="linenos"> 1</span></a><span class="sd">"""Tools for zstd</span>
-</span><span id="L-2"><a href="#L-2"><span class="linenos"> 2</span></a>
-</span><span id="L-3"><a href="#L-3"><span class="linenos"> 3</span></a><span class="sd">"""</span>
-</span><span id="L-4"><a href="#L-4"><span class="linenos"> 4</span></a><span class="n">__author__</span> <span class="o">=</span> <span class="s1">'bibi21000 aka Sébastien GALLET'</span>
-</span><span id="L-5"><a href="#L-5"><span class="linenos"> 5</span></a><span class="n">__email__</span> <span class="o">=</span> <span class="s1">'bibi21000@gmail.com'</span>
-</span><span id="L-6"><a href="#L-6"><span class="linenos"> 6</span></a>
-</span><span id="L-7"><a href="#L-7"><span class="linenos"> 7</span></a><span class="kn">import</span><span class="w"> </span><span class="nn">tarfile</span>
-</span><span id="L-8"><a href="#L-8"><span class="linenos"> 8</span></a>
-</span><span id="L-9"><a href="#L-9"><span class="linenos"> 9</span></a><span class="kn">from</span><span class="w"> </span><span class="nn">pyzstd</span><span class="w"> </span><span class="kn">import</span> <span class="n">CParameter</span><span class="p">,</span> <span class="n">DParameter</span><span class="p">,</span> <span class="n">ZstdFile</span>
-</span><span id="L-10"><a href="#L-10"><span class="linenos">10</span></a>
-</span><span id="L-11"><a href="#L-11"><span class="linenos">11</span></a><span class="kn">from</span><span class="w"> </span><span class="nn">cofferfile</span><span class="w"> </span><span class="kn">import</span> <span class="n">SafeExtractionMixin</span>
-</span><span id="L-12"><a href="#L-12"><span class="linenos">12</span></a>
-</span><span id="L-13"><a href="#L-13"><span class="linenos">13</span></a>
-</span><span id="L-14"><a href="#L-14"><span class="linenos">14</span></a><span class="k">class</span><span class="w"> </span><span class="nc">ZstdTarFile</span><span class="p">(</span><span class="n">SafeExtractionMixin</span><span class="p">,</span> <span class="n">tarfile</span><span class="o">.</span><span class="n">TarFile</span><span class="p">):</span>
-</span><span id="L-15"><a href="#L-15"><span class="linenos">15</span></a>    <span class="c1"># Safe extract()/extractall() (see cofferfile.SafeExtractionMixin)</span>
-</span><span id="L-16"><a href="#L-16"><span class="linenos">16</span></a>
-</span><span id="L-17"><a href="#L-17"><span class="linenos">17</span></a>    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="s1">'r'</span><span class="p">,</span> <span class="n">fileobj</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">level_or_option</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">zstd_dict</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
-</span><span id="L-18"><a href="#L-18"><span class="linenos">18</span></a>
-</span><span id="L-19"><a href="#L-19"><span class="linenos">19</span></a>        <span class="c1"># Like tarfile.TarFile: a file object, when given, is what is read or written</span>
-</span><span id="L-20"><a href="#L-20"><span class="linenos">20</span></a>        <span class="c1"># (it is not closed by close(), it belongs to the caller), ``name`` is</span>
-</span><span id="L-21"><a href="#L-21"><span class="linenos">21</span></a>        <span class="c1"># only used when there is none.</span>
-</span><span id="L-22"><a href="#L-22"><span class="linenos">22</span></a>        <span class="bp">self</span><span class="o">.</span><span class="n">zstd_file</span> <span class="o">=</span> <span class="n">ZstdFile</span><span class="p">(</span><span class="n">fileobj</span> <span class="k">if</span> <span class="n">fileobj</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">name</span><span class="p">,</span> <span class="n">mode</span><span class="p">,</span>
-</span><span id="L-23"><a href="#L-23"><span class="linenos">23</span></a>                                  <span class="n">level_or_option</span><span class="o">=</span><span class="n">clean_level_or_option</span><span class="p">(</span><span class="n">level_or_option</span><span class="p">,</span> <span class="n">mode</span><span class="p">),</span>
-</span><span id="L-24"><a href="#L-24"><span class="linenos">24</span></a>                                  <span class="n">zstd_dict</span><span class="o">=</span><span class="n">zstd_dict</span><span class="p">)</span>
-</span><span id="L-25"><a href="#L-25"><span class="linenos">25</span></a>        <span class="k">try</span><span class="p">:</span>
-</span><span id="L-26"><a href="#L-26"><span class="linenos">26</span></a>            <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span><span class="n">fileobj</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">zstd_file</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="n">mode</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s1">'b'</span><span class="p">,</span> <span class="s1">''</span><span class="p">),</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
-</span><span id="L-27"><a href="#L-27"><span class="linenos">27</span></a>        <span class="k">except</span> <span class="ne">Exception</span><span class="p">:</span>
-</span><span id="L-28"><a href="#L-28"><span class="linenos">28</span></a>            <span class="bp">self</span><span class="o">.</span><span class="n">zstd_file</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
-</span><span id="L-29"><a href="#L-29"><span class="linenos">29</span></a>            <span class="k">raise</span>
-</span><span id="L-30"><a href="#L-30"><span class="linenos">30</span></a>
-</span><span id="L-31"><a href="#L-31"><span class="linenos">31</span></a>    <span class="k">def</span><span class="w"> </span><span class="nf">close</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
-</span><span id="L-32"><a href="#L-32"><span class="linenos">32</span></a>        <span class="k">try</span><span class="p">:</span>
-</span><span id="L-33"><a href="#L-33"><span class="linenos">33</span></a>            <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
-</span><span id="L-34"><a href="#L-34"><span class="linenos">34</span></a>        <span class="k">finally</span><span class="p">:</span>
-</span><span id="L-35"><a href="#L-35"><span class="linenos">35</span></a>            <span class="bp">self</span><span class="o">.</span><span class="n">zstd_file</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
-</span><span id="L-36"><a href="#L-36"><span class="linenos">36</span></a>
-</span><span id="L-37"><a href="#L-37"><span class="linenos">37</span></a>
-</span><span id="L-38"><a href="#L-38"><span class="linenos">38</span></a><span class="k">def</span><span class="w"> </span><span class="nf">clean_level_or_option</span><span class="p">(</span><span class="n">level_or_option</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="s1">'r'</span><span class="p">):</span>
-</span><span id="L-39"><a href="#L-39"><span class="linenos">39</span></a>    <span class="k">if</span> <span class="n">level_or_option</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-</span><span id="L-40"><a href="#L-40"><span class="linenos">40</span></a>        <span class="k">return</span>
-</span><span id="L-41"><a href="#L-41"><span class="linenos">41</span></a>    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">level_or_option</span><span class="p">,</span> <span class="nb">int</span><span class="p">)</span> <span class="ow">and</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">level_or_option</span><span class="p">,</span> <span class="nb">bool</span><span class="p">):</span>
-</span><span id="L-42"><a href="#L-42"><span class="linenos">42</span></a>        <span class="c1"># A compression level, which pyzstd accepts when compressing (finding v6-C-9).</span>
-</span><span id="L-43"><a href="#L-43"><span class="linenos">43</span></a>        <span class="c1"># It means nothing when reading: dropped like the compression options are.</span>
-</span><span id="L-44"><a href="#L-44"><span class="linenos">44</span></a>        <span class="k">return</span> <span class="kc">None</span> <span class="k">if</span> <span class="s1">'r'</span> <span class="ow">in</span> <span class="n">mode</span> <span class="k">else</span> <span class="n">level_or_option</span>
-</span><span id="L-45"><a href="#L-45"><span class="linenos">45</span></a>    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">level_or_option</span><span class="p">,</span> <span class="nb">dict</span><span class="p">):</span>
-</span><span id="L-46"><a href="#L-46"><span class="linenos">46</span></a>        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"level_or_option must be None, an int level or a dict of "</span>
-</span><span id="L-47"><a href="#L-47"><span class="linenos">47</span></a>                        <span class="sa">f</span><span class="s2">"pyzstd.CParameter / DParameter, not </span><span class="si">{</span><span class="n">level_or_option</span><span class="si">!r}</span><span class="s2">"</span><span class="p">)</span>
-</span><span id="L-48"><a href="#L-48"><span class="linenos">48</span></a>    <span class="n">ret</span> <span class="o">=</span> <span class="p">{}</span>
-</span><span id="L-49"><a href="#L-49"><span class="linenos">49</span></a>    <span class="k">if</span> <span class="s1">'r'</span> <span class="ow">in</span> <span class="n">mode</span><span class="p">:</span>
-</span><span id="L-50"><a href="#L-50"><span class="linenos">50</span></a>        <span class="n">wanted</span> <span class="o">=</span> <span class="n">DParameter</span>
-</span><span id="L-51"><a href="#L-51"><span class="linenos">51</span></a>    <span class="k">else</span><span class="p">:</span>
-</span><span id="L-52"><a href="#L-52"><span class="linenos">52</span></a>        <span class="n">wanted</span> <span class="o">=</span> <span class="n">CParameter</span>
-</span><span id="L-53"><a href="#L-53"><span class="linenos">53</span></a>    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">level_or_option</span><span class="p">:</span>
-</span><span id="L-54"><a href="#L-54"><span class="linenos">54</span></a>        <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">i</span><span class="p">,</span> <span class="p">(</span><span class="n">CParameter</span><span class="p">,</span> <span class="n">DParameter</span><span class="p">)):</span>
-</span><span id="L-55"><a href="#L-55"><span class="linenos">55</span></a>            <span class="c1"># A typo (a string key, an int...) used to be silently dropped:</span>
-</span><span id="L-56"><a href="#L-56"><span class="linenos">56</span></a>            <span class="c1"># the option changed nothing and the user never knew.</span>
-</span><span id="L-57"><a href="#L-57"><span class="linenos">57</span></a>            <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Invalid zstd option key: </span><span class="si">{</span><span class="n">i</span><span class="si">!r}</span><span class="s2"> "</span>
-</span><span id="L-58"><a href="#L-58"><span class="linenos">58</span></a>                <span class="sa">f</span><span class="s2">"(must be a pyzstd.</span><span class="si">{</span><span class="n">wanted</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2"> for mode </span><span class="si">{</span><span class="n">mode</span><span class="si">!r}</span><span class="s2">)"</span><span class="p">)</span>
-</span><span id="L-59"><a href="#L-59"><span class="linenos">59</span></a>        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">i</span><span class="p">,</span> <span class="n">wanted</span><span class="p">):</span>
-</span><span id="L-60"><a href="#L-60"><span class="linenos">60</span></a>            <span class="n">ret</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">=</span> <span class="n">level_or_option</span><span class="p">[</span><span class="n">i</span><span class="p">]</span>
-</span><span id="L-61"><a href="#L-61"><span class="linenos">61</span></a>    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">ret</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
-</span><span id="L-62"><a href="#L-62"><span class="linenos">62</span></a>        <span class="k">return</span>
-</span><span id="L-63"><a href="#L-63"><span class="linenos">63</span></a>    <span class="k">return</span> <span class="n">ret</span>
+                        <div class="pdoc-code codehilite"><pre><span></span><span id="L-1"><a href="#L-1"><span class="linenos">  1</span></a><span class="sd">"""Tools for zstd</span>
+</span><span id="L-2"><a href="#L-2"><span class="linenos">  2</span></a>
+</span><span id="L-3"><a href="#L-3"><span class="linenos">  3</span></a><span class="sd">"""</span>
+</span><span id="L-4"><a href="#L-4"><span class="linenos">  4</span></a><span class="n">__author__</span> <span class="o">=</span> <span class="s1">'bibi21000 aka Sébastien GALLET'</span>
+</span><span id="L-5"><a href="#L-5"><span class="linenos">  5</span></a><span class="n">__email__</span> <span class="o">=</span> <span class="s1">'bibi21000@gmail.com'</span>
+</span><span id="L-6"><a href="#L-6"><span class="linenos">  6</span></a>
+</span><span id="L-7"><a href="#L-7"><span class="linenos">  7</span></a><span class="kn">import</span><span class="w"> </span><span class="nn">io</span>
+</span><span id="L-8"><a href="#L-8"><span class="linenos">  8</span></a><span class="kn">import</span><span class="w"> </span><span class="nn">tarfile</span>
+</span><span id="L-9"><a href="#L-9"><span class="linenos">  9</span></a>
+</span><span id="L-10"><a href="#L-10"><span class="linenos"> 10</span></a><span class="k">try</span><span class="p">:</span>
+</span><span id="L-11"><a href="#L-11"><span class="linenos"> 11</span></a>    <span class="kn">from</span><span class="w"> </span><span class="nn">pyzstd</span><span class="w"> </span><span class="kn">import</span> <span class="n">CParameter</span><span class="p">,</span> <span class="n">DParameter</span><span class="p">,</span> <span class="n">ZstdFile</span>
+</span><span id="L-12"><a href="#L-12"><span class="linenos"> 12</span></a><span class="k">except</span> <span class="ne">ModuleNotFoundError</span> <span class="k">as</span> <span class="n">exc</span><span class="p">:</span>
+</span><span id="L-13"><a href="#L-13"><span class="linenos"> 13</span></a>    <span class="k">raise</span> <span class="ne">ModuleNotFoundError</span><span class="p">(</span><span class="s2">"cofferfile.zstd needs pyzstd: pip install cofferfile[zstd]"</span><span class="p">,</span>
+</span><span id="L-14"><a href="#L-14"><span class="linenos"> 14</span></a>        <span class="n">name</span><span class="o">=</span><span class="n">exc</span><span class="o">.</span><span class="n">name</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">exc</span>
+</span><span id="L-15"><a href="#L-15"><span class="linenos"> 15</span></a>
+</span><span id="L-16"><a href="#L-16"><span class="linenos"> 16</span></a><span class="kn">from</span><span class="w"> </span><span class="nn">cofferfile</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+</span><span id="L-17"><a href="#L-17"><span class="linenos"> 17</span></a>    <span class="n">CHUNK_SIZE</span><span class="p">,</span>
+</span><span id="L-18"><a href="#L-18"><span class="linenos"> 18</span></a>    <span class="n">FILE_OPTIONS</span><span class="p">,</span>
+</span><span id="L-19"><a href="#L-19"><span class="linenos"> 19</span></a>    <span class="n">AbortOnErrorMixin</span><span class="p">,</span>
+</span><span id="L-20"><a href="#L-20"><span class="linenos"> 20</span></a>    <span class="n">SafeExtractionMixin</span><span class="p">,</span>
+</span><span id="L-21"><a href="#L-21"><span class="linenos"> 21</span></a>    <span class="n">_open_cls</span><span class="p">,</span>
+</span><span id="L-22"><a href="#L-22"><span class="linenos"> 22</span></a><span class="p">)</span>
+</span><span id="L-23"><a href="#L-23"><span class="linenos"> 23</span></a>
+</span><span id="L-24"><a href="#L-24"><span class="linenos"> 24</span></a>
+</span><span id="L-25"><a href="#L-25"><span class="linenos"> 25</span></a><span class="k">class</span><span class="w"> </span><span class="nc">ZstdTarFile</span><span class="p">(</span><span class="n">SafeExtractionMixin</span><span class="p">,</span> <span class="n">tarfile</span><span class="o">.</span><span class="n">TarFile</span><span class="p">):</span>
+</span><span id="L-26"><a href="#L-26"><span class="linenos"> 26</span></a>    <span class="c1"># Safe extract()/extractall() (see cofferfile.SafeExtractionMixin)</span>
+</span><span id="L-27"><a href="#L-27"><span class="linenos"> 27</span></a>
+</span><span id="L-28"><a href="#L-28"><span class="linenos"> 28</span></a>    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="s1">'r'</span><span class="p">,</span> <span class="n">fileobj</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">level_or_option</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">zstd_dict</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
+</span><span id="L-29"><a href="#L-29"><span class="linenos"> 29</span></a>
+</span><span id="L-30"><a href="#L-30"><span class="linenos"> 30</span></a>        <span class="c1"># Like tarfile.TarFile: a file object, when given, is what is read or written</span>
+</span><span id="L-31"><a href="#L-31"><span class="linenos"> 31</span></a>        <span class="c1"># (it is not closed by close(), it belongs to the caller), ``name`` is</span>
+</span><span id="L-32"><a href="#L-32"><span class="linenos"> 32</span></a>        <span class="c1"># only used when there is none.</span>
+</span><span id="L-33"><a href="#L-33"><span class="linenos"> 33</span></a>        <span class="k">if</span> <span class="n">mode</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s1">'a'</span><span class="p">):</span>
+</span><span id="L-34"><a href="#L-34"><span class="linenos"> 34</span></a>            <span class="c1"># tarfile reads an archive to append to it, a zstd stream opened for appending</span>
+</span><span id="L-35"><a href="#L-35"><span class="linenos"> 35</span></a>            <span class="c1"># can not be read: refuse before a missing file is created (finding v9-C-5)</span>
+</span><span id="L-36"><a href="#L-36"><span class="linenos"> 36</span></a>            <span class="k">raise</span> <span class="n">io</span><span class="o">.</span><span class="n">UnsupportedOperation</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Invalid mode: </span><span class="si">{</span><span class="n">mode</span><span class="si">!r}</span><span class="s2"> (a zstd tar archive can not "</span>
+</span><span id="L-37"><a href="#L-37"><span class="linenos"> 37</span></a>                <span class="s2">"be appended to)"</span><span class="p">)</span>
+</span><span id="L-38"><a href="#L-38"><span class="linenos"> 38</span></a>        <span class="bp">self</span><span class="o">.</span><span class="n">zstd_file</span> <span class="o">=</span> <span class="n">ZstdFile</span><span class="p">(</span><span class="n">fileobj</span> <span class="k">if</span> <span class="n">fileobj</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">name</span><span class="p">,</span> <span class="n">mode</span><span class="p">,</span>
+</span><span id="L-39"><a href="#L-39"><span class="linenos"> 39</span></a>                                  <span class="n">level_or_option</span><span class="o">=</span><span class="n">clean_level_or_option</span><span class="p">(</span><span class="n">level_or_option</span><span class="p">,</span> <span class="n">mode</span><span class="p">),</span>
+</span><span id="L-40"><a href="#L-40"><span class="linenos"> 40</span></a>                                  <span class="n">zstd_dict</span><span class="o">=</span><span class="n">zstd_dict</span><span class="p">)</span>
+</span><span id="L-41"><a href="#L-41"><span class="linenos"> 41</span></a>        <span class="k">try</span><span class="p">:</span>
+</span><span id="L-42"><a href="#L-42"><span class="linenos"> 42</span></a>            <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span><span class="n">fileobj</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">zstd_file</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="n">mode</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s1">'b'</span><span class="p">,</span> <span class="s1">''</span><span class="p">),</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
+</span><span id="L-43"><a href="#L-43"><span class="linenos"> 43</span></a>        <span class="k">except</span> <span class="ne">Exception</span><span class="p">:</span>
+</span><span id="L-44"><a href="#L-44"><span class="linenos"> 44</span></a>            <span class="bp">self</span><span class="o">.</span><span class="n">zstd_file</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</span><span id="L-45"><a href="#L-45"><span class="linenos"> 45</span></a>            <span class="k">raise</span>
+</span><span id="L-46"><a href="#L-46"><span class="linenos"> 46</span></a>
+</span><span id="L-47"><a href="#L-47"><span class="linenos"> 47</span></a>    <span class="k">def</span><span class="w"> </span><span class="nf">close</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+</span><span id="L-48"><a href="#L-48"><span class="linenos"> 48</span></a>        <span class="k">try</span><span class="p">:</span>
+</span><span id="L-49"><a href="#L-49"><span class="linenos"> 49</span></a>            <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</span><span id="L-50"><a href="#L-50"><span class="linenos"> 50</span></a>        <span class="k">finally</span><span class="p">:</span>
+</span><span id="L-51"><a href="#L-51"><span class="linenos"> 51</span></a>            <span class="bp">self</span><span class="o">.</span><span class="n">zstd_file</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</span><span id="L-52"><a href="#L-52"><span class="linenos"> 52</span></a>
+</span><span id="L-53"><a href="#L-53"><span class="linenos"> 53</span></a>
+</span><span id="L-54"><a href="#L-54"><span class="linenos"> 54</span></a><span class="k">def</span><span class="w"> </span><span class="nf">clean_level_or_option</span><span class="p">(</span><span class="n">level_or_option</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="s1">'r'</span><span class="p">):</span>
+</span><span id="L-55"><a href="#L-55"><span class="linenos"> 55</span></a>    <span class="k">if</span> <span class="n">level_or_option</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="L-56"><a href="#L-56"><span class="linenos"> 56</span></a>        <span class="k">return</span>
+</span><span id="L-57"><a href="#L-57"><span class="linenos"> 57</span></a>    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">level_or_option</span><span class="p">,</span> <span class="nb">int</span><span class="p">)</span> <span class="ow">and</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">level_or_option</span><span class="p">,</span> <span class="nb">bool</span><span class="p">):</span>
+</span><span id="L-58"><a href="#L-58"><span class="linenos"> 58</span></a>        <span class="c1"># A compression level, which pyzstd accepts when compressing (finding v6-C-9).</span>
+</span><span id="L-59"><a href="#L-59"><span class="linenos"> 59</span></a>        <span class="c1"># It means nothing when reading: dropped like the compression options are.</span>
+</span><span id="L-60"><a href="#L-60"><span class="linenos"> 60</span></a>        <span class="k">return</span> <span class="kc">None</span> <span class="k">if</span> <span class="s1">'r'</span> <span class="ow">in</span> <span class="n">mode</span> <span class="k">else</span> <span class="n">level_or_option</span>
+</span><span id="L-61"><a href="#L-61"><span class="linenos"> 61</span></a>    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">level_or_option</span><span class="p">,</span> <span class="nb">dict</span><span class="p">):</span>
+</span><span id="L-62"><a href="#L-62"><span class="linenos"> 62</span></a>        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"level_or_option must be None, an int level or a dict of "</span>
+</span><span id="L-63"><a href="#L-63"><span class="linenos"> 63</span></a>                        <span class="sa">f</span><span class="s2">"pyzstd.CParameter / DParameter, not </span><span class="si">{</span><span class="n">level_or_option</span><span class="si">!r}</span><span class="s2">"</span><span class="p">)</span>
+</span><span id="L-64"><a href="#L-64"><span class="linenos"> 64</span></a>    <span class="n">ret</span> <span class="o">=</span> <span class="p">{}</span>
+</span><span id="L-65"><a href="#L-65"><span class="linenos"> 65</span></a>    <span class="k">if</span> <span class="s1">'r'</span> <span class="ow">in</span> <span class="n">mode</span><span class="p">:</span>
+</span><span id="L-66"><a href="#L-66"><span class="linenos"> 66</span></a>        <span class="n">wanted</span> <span class="o">=</span> <span class="n">DParameter</span>
+</span><span id="L-67"><a href="#L-67"><span class="linenos"> 67</span></a>    <span class="k">else</span><span class="p">:</span>
+</span><span id="L-68"><a href="#L-68"><span class="linenos"> 68</span></a>        <span class="n">wanted</span> <span class="o">=</span> <span class="n">CParameter</span>
+</span><span id="L-69"><a href="#L-69"><span class="linenos"> 69</span></a>    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">level_or_option</span><span class="p">:</span>
+</span><span id="L-70"><a href="#L-70"><span class="linenos"> 70</span></a>        <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">i</span><span class="p">,</span> <span class="p">(</span><span class="n">CParameter</span><span class="p">,</span> <span class="n">DParameter</span><span class="p">)):</span>
+</span><span id="L-71"><a href="#L-71"><span class="linenos"> 71</span></a>            <span class="c1"># A typo (a string key, an int...) used to be silently dropped:</span>
+</span><span id="L-72"><a href="#L-72"><span class="linenos"> 72</span></a>            <span class="c1"># the option changed nothing and the user never knew.</span>
+</span><span id="L-73"><a href="#L-73"><span class="linenos"> 73</span></a>            <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Invalid zstd option key: </span><span class="si">{</span><span class="n">i</span><span class="si">!r}</span><span class="s2"> "</span>
+</span><span id="L-74"><a href="#L-74"><span class="linenos"> 74</span></a>                <span class="sa">f</span><span class="s2">"(must be a pyzstd.</span><span class="si">{</span><span class="n">wanted</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2"> for mode </span><span class="si">{</span><span class="n">mode</span><span class="si">!r}</span><span class="s2">)"</span><span class="p">)</span>
+</span><span id="L-75"><a href="#L-75"><span class="linenos"> 75</span></a>        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">i</span><span class="p">,</span> <span class="n">wanted</span><span class="p">):</span>
+</span><span id="L-76"><a href="#L-76"><span class="linenos"> 76</span></a>            <span class="n">ret</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">=</span> <span class="n">level_or_option</span><span class="p">[</span><span class="n">i</span><span class="p">]</span>
+</span><span id="L-77"><a href="#L-77"><span class="linenos"> 77</span></a>    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">ret</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+</span><span id="L-78"><a href="#L-78"><span class="linenos"> 78</span></a>        <span class="k">return</span>
+</span><span id="L-79"><a href="#L-79"><span class="linenos"> 79</span></a>    <span class="k">return</span> <span class="n">ret</span>
+</span><span id="L-80"><a href="#L-80"><span class="linenos"> 80</span></a>
+</span><span id="L-81"><a href="#L-81"><span class="linenos"> 81</span></a>
+</span><span id="L-82"><a href="#L-82"><span class="linenos"> 82</span></a><span class="k">class</span><span class="w"> </span><span class="nc">ZstdCofferFile</span><span class="p">(</span><span class="n">AbortOnErrorMixin</span><span class="p">,</span> <span class="n">ZstdFile</span><span class="p">):</span>
+</span><span id="L-83"><a href="#L-83"><span class="linenos"> 83</span></a><span class="w">    </span><span class="sd">"""Zstd compression inside an encrypted file. The cipher packages subclass it::</span>
+</span><span id="L-84"><a href="#L-84"><span class="linenos"> 84</span></a>
+</span><span id="L-85"><a href="#L-85"><span class="linenos"> 85</span></a><span class="sd">        class FernetFile(ZstdCofferFile):</span>
+</span><span id="L-86"><a href="#L-86"><span class="linenos"> 86</span></a><span class="sd">            coffer_class = fernetfile.FernetFile   # the EncryptFile of the cipher</span>
+</span><span id="L-87"><a href="#L-87"><span class="linenos"> 87</span></a><span class="sd">            _encrypted_attr = 'fernet_file'        # its attribute</span>
+</span><span id="L-88"><a href="#L-88"><span class="linenos"> 88</span></a>
+</span><span id="L-89"><a href="#L-89"><span class="linenos"> 89</span></a><span class="sd">    Keyword arguments of the encrypted file (:data:`cofferfile.FILE_OPTIONS` and the</span>
+</span><span id="L-90"><a href="#L-90"><span class="linenos"> 90</span></a><span class="sd">    ``key_args`` of ``coffer_class``) go to it, the others to ``pyzstd.ZstdFile``.</span>
+</span><span id="L-91"><a href="#L-91"><span class="linenos"> 91</span></a><span class="sd">    """</span>
+</span><span id="L-92"><a href="#L-92"><span class="linenos"> 92</span></a>
+</span><span id="L-93"><a href="#L-93"><span class="linenos"> 93</span></a>    <span class="n">coffer_class</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="L-94"><a href="#L-94"><span class="linenos"> 94</span></a>    <span class="n">_encrypted_attr</span> <span class="o">=</span> <span class="s1">'coffer_file'</span>
+</span><span id="L-95"><a href="#L-95"><span class="linenos"> 95</span></a>
+</span><span id="L-96"><a href="#L-96"><span class="linenos"> 96</span></a>    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">filename</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="s1">'r'</span><span class="p">,</span> <span class="n">fileobj</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">chunk_size</span><span class="o">=</span><span class="n">CHUNK_SIZE</span><span class="p">,</span>
+</span><span id="L-97"><a href="#L-97"><span class="linenos"> 97</span></a>            <span class="n">level_or_option</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">zstd_dict</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
+</span><span id="L-98"><a href="#L-98"><span class="linenos"> 98</span></a>        <span class="n">kwargs</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="s1">'cryptor'</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+</span><span id="L-99"><a href="#L-99"><span class="linenos"> 99</span></a>        <span class="n">names</span> <span class="o">=</span> <span class="n">FILE_OPTIONS</span> <span class="o">|</span> <span class="nb">set</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">coffer_class</span><span class="o">.</span><span class="n">key_args</span><span class="p">)</span>
+</span><span id="L-100"><a href="#L-100"><span class="linenos">100</span></a>        <span class="n">file_args</span> <span class="o">=</span> <span class="p">{</span><span class="n">name</span><span class="p">:</span> <span class="n">kwargs</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="n">name</span><span class="p">)</span> <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="nb">list</span><span class="p">(</span><span class="n">kwargs</span><span class="p">)</span> <span class="k">if</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">names</span><span class="p">}</span>
+</span><span id="L-101"><a href="#L-101"><span class="linenos">101</span></a>        <span class="n">level_or_option</span> <span class="o">=</span> <span class="n">clean_level_or_option</span><span class="p">(</span><span class="n">level_or_option</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="n">mode</span><span class="p">)</span>
+</span><span id="L-102"><a href="#L-102"><span class="linenos">102</span></a>        <span class="k">if</span> <span class="ow">not</span> <span class="n">mode</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s1">'r'</span><span class="p">):</span>
+</span><span id="L-103"><a href="#L-103"><span class="linenos">103</span></a>            <span class="c1"># Opening truncates the file: try the zstd arguments on a scratch</span>
+</span><span id="L-104"><a href="#L-104"><span class="linenos">104</span></a>            <span class="c1"># buffer first, so that a bad one destroys nothing</span>
+</span><span id="L-105"><a href="#L-105"><span class="linenos">105</span></a>            <span class="n">ZstdFile</span><span class="p">(</span><span class="n">io</span><span class="o">.</span><span class="n">BytesIO</span><span class="p">(),</span> <span class="n">mode</span><span class="o">=</span><span class="n">mode</span><span class="p">,</span> <span class="n">zstd_dict</span><span class="o">=</span><span class="n">zstd_dict</span><span class="p">,</span>
+</span><span id="L-106"><a href="#L-106"><span class="linenos">106</span></a>                <span class="n">level_or_option</span><span class="o">=</span><span class="n">level_or_option</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</span><span id="L-107"><a href="#L-107"><span class="linenos">107</span></a>        <span class="n">inner</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">coffer_class</span><span class="p">(</span><span class="n">filename</span><span class="p">,</span> <span class="n">mode</span><span class="p">,</span> <span class="n">fileobj</span><span class="o">=</span><span class="n">fileobj</span><span class="p">,</span> <span class="n">chunk_size</span><span class="o">=</span><span class="n">chunk_size</span><span class="p">,</span>
+</span><span id="L-108"><a href="#L-108"><span class="linenos">108</span></a>            <span class="o">**</span><span class="n">file_args</span><span class="p">)</span>
+</span><span id="L-109"><a href="#L-109"><span class="linenos">109</span></a>        <span class="nb">setattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_encrypted_attr</span><span class="p">,</span> <span class="n">inner</span><span class="p">)</span>
+</span><span id="L-110"><a href="#L-110"><span class="linenos">110</span></a>        <span class="k">try</span><span class="p">:</span>
+</span><span id="L-111"><a href="#L-111"><span class="linenos">111</span></a>            <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span><span class="n">inner</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="n">mode</span><span class="p">,</span> <span class="n">zstd_dict</span><span class="o">=</span><span class="n">zstd_dict</span><span class="p">,</span>
+</span><span id="L-112"><a href="#L-112"><span class="linenos">112</span></a>                <span class="n">level_or_option</span><span class="o">=</span><span class="n">level_or_option</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
+</span><span id="L-113"><a href="#L-113"><span class="linenos">113</span></a>        <span class="k">except</span> <span class="ne">BaseException</span><span class="p">:</span>
+</span><span id="L-114"><a href="#L-114"><span class="linenos">114</span></a>            <span class="c1"># Never seal or commit a half built file. Not for a plain append:</span>
+</span><span id="L-115"><a href="#L-115"><span class="linenos">115</span></a>            <span class="c1"># aborting it would leave the existing file without its end marker</span>
+</span><span id="L-116"><a href="#L-116"><span class="linenos">116</span></a>            <span class="k">if</span> <span class="n">file_args</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s1">'atomic'</span><span class="p">)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">mode</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s1">'a'</span><span class="p">):</span>
+</span><span id="L-117"><a href="#L-117"><span class="linenos">117</span></a>                <span class="n">inner</span><span class="o">.</span><span class="n">abort</span><span class="p">()</span>
+</span><span id="L-118"><a href="#L-118"><span class="linenos">118</span></a>            <span class="n">inner</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</span><span id="L-119"><a href="#L-119"><span class="linenos">119</span></a>            <span class="k">raise</span>
+</span><span id="L-120"><a href="#L-120"><span class="linenos">120</span></a>
+</span><span id="L-121"><a href="#L-121"><span class="linenos">121</span></a>    <span class="nd">@property</span>
+</span><span id="L-122"><a href="#L-122"><span class="linenos">122</span></a>    <span class="k">def</span><span class="w"> </span><span class="nf">anchor</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+</span><span id="L-123"><a href="#L-123"><span class="linenos">123</span></a><span class="w">        </span><span class="sd">""":attr:`cofferfile.EncryptFile.anchor` of the encrypted file."""</span>
+</span><span id="L-124"><a href="#L-124"><span class="linenos">124</span></a>        <span class="k">return</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_encrypted_attr</span><span class="p">)</span><span class="o">.</span><span class="n">anchor</span>
+</span><span id="L-125"><a href="#L-125"><span class="linenos">125</span></a>
+</span><span id="L-126"><a href="#L-126"><span class="linenos">126</span></a>    <span class="k">def</span><span class="w"> </span><span class="fm">__repr__</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+</span><span id="L-127"><a href="#L-127"><span class="linenos">127</span></a>        <span class="n">inner</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_encrypted_attr</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+</span><span id="L-128"><a href="#L-128"><span class="linenos">128</span></a>        <span class="k">return</span> <span class="sa">f</span><span class="s1">'&lt;</span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s1"> </span><span class="si">{</span><span class="n">inner</span><span class="si">!r}</span><span class="s1"> </span><span class="si">{</span><span class="nb">hex</span><span class="p">(</span><span class="nb">id</span><span class="p">(</span><span class="bp">self</span><span class="p">))</span><span class="si">}</span><span class="s1">&gt;'</span>
+</span><span id="L-129"><a href="#L-129"><span class="linenos">129</span></a>
+</span><span id="L-130"><a href="#L-130"><span class="linenos">130</span></a>    <span class="k">def</span><span class="w"> </span><span class="nf">close</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+</span><span id="L-131"><a href="#L-131"><span class="linenos">131</span></a>        <span class="n">inner</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_encrypted_attr</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+</span><span id="L-132"><a href="#L-132"><span class="linenos">132</span></a>        <span class="k">try</span><span class="p">:</span>
+</span><span id="L-133"><a href="#L-133"><span class="linenos">133</span></a>            <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</span><span id="L-134"><a href="#L-134"><span class="linenos">134</span></a>        <span class="k">except</span> <span class="ne">BaseException</span><span class="p">:</span>
+</span><span id="L-135"><a href="#L-135"><span class="linenos">135</span></a>            <span class="c1"># What zstd had not flushed is lost: never seal or commit the rest</span>
+</span><span id="L-136"><a href="#L-136"><span class="linenos">136</span></a>            <span class="k">if</span> <span class="n">inner</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="L-137"><a href="#L-137"><span class="linenos">137</span></a>                <span class="n">inner</span><span class="o">.</span><span class="n">abort</span><span class="p">()</span>
+</span><span id="L-138"><a href="#L-138"><span class="linenos">138</span></a>            <span class="k">raise</span>
+</span><span id="L-139"><a href="#L-139"><span class="linenos">139</span></a>        <span class="k">finally</span><span class="p">:</span>
+</span><span id="L-140"><a href="#L-140"><span class="linenos">140</span></a>            <span class="k">if</span> <span class="n">inner</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="L-141"><a href="#L-141"><span class="linenos">141</span></a>                <span class="n">inner</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</span><span id="L-142"><a href="#L-142"><span class="linenos">142</span></a>
+</span><span id="L-143"><a href="#L-143"><span class="linenos">143</span></a>
+</span><span id="L-144"><a href="#L-144"><span class="linenos">144</span></a><span class="k">def</span><span class="w"> </span><span class="nf">open_zstd</span><span class="p">(</span><span class="n">coffer_cls</span><span class="p">,</span> <span class="n">filename</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="s2">"rb"</span><span class="p">,</span> <span class="n">encoding</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">errors</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">newline</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+</span><span id="L-145"><a href="#L-145"><span class="linenos">145</span></a>        <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
+</span><span id="L-146"><a href="#L-146"><span class="linenos">146</span></a><span class="w">    </span><span class="sd">"""``open()`` of a :class:`ZstdCofferFile` subclass, binary or text."""</span>
+</span><span id="L-147"><a href="#L-147"><span class="linenos">147</span></a>    <span class="k">return</span> <span class="n">_open_cls</span><span class="p">(</span><span class="n">filename</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="n">mode</span><span class="p">,</span> <span class="n">encoding</span><span class="o">=</span><span class="n">encoding</span><span class="p">,</span> <span class="n">errors</span><span class="o">=</span><span class="n">errors</span><span class="p">,</span> <span class="n">newline</span><span class="o">=</span><span class="n">newline</span><span class="p">,</span>
+</span><span id="L-148"><a href="#L-148"><span class="linenos">148</span></a>        <span class="n">coffer_cls</span><span class="o">=</span><span class="n">coffer_cls</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
 </span></pre></div>
 
 
@@ -149,28 +255,33 @@
 
     </div>
     <a class="headerlink" href="#ZstdTarFile"></a>
-            <div class="pdoc-code codehilite"><pre><span></span><span id="ZstdTarFile-15"><a href="#ZstdTarFile-15"><span class="linenos">15</span></a><span class="k">class</span><span class="w"> </span><span class="nc">ZstdTarFile</span><span class="p">(</span><span class="n">SafeExtractionMixin</span><span class="p">,</span> <span class="n">tarfile</span><span class="o">.</span><span class="n">TarFile</span><span class="p">):</span>
-</span><span id="ZstdTarFile-16"><a href="#ZstdTarFile-16"><span class="linenos">16</span></a>    <span class="c1"># Safe extract()/extractall() (see cofferfile.SafeExtractionMixin)</span>
-</span><span id="ZstdTarFile-17"><a href="#ZstdTarFile-17"><span class="linenos">17</span></a>
-</span><span id="ZstdTarFile-18"><a href="#ZstdTarFile-18"><span class="linenos">18</span></a>    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="s1">'r'</span><span class="p">,</span> <span class="n">fileobj</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">level_or_option</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">zstd_dict</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
-</span><span id="ZstdTarFile-19"><a href="#ZstdTarFile-19"><span class="linenos">19</span></a>
-</span><span id="ZstdTarFile-20"><a href="#ZstdTarFile-20"><span class="linenos">20</span></a>        <span class="c1"># Like tarfile.TarFile: a file object, when given, is what is read or written</span>
-</span><span id="ZstdTarFile-21"><a href="#ZstdTarFile-21"><span class="linenos">21</span></a>        <span class="c1"># (it is not closed by close(), it belongs to the caller), ``name`` is</span>
-</span><span id="ZstdTarFile-22"><a href="#ZstdTarFile-22"><span class="linenos">22</span></a>        <span class="c1"># only used when there is none.</span>
-</span><span id="ZstdTarFile-23"><a href="#ZstdTarFile-23"><span class="linenos">23</span></a>        <span class="bp">self</span><span class="o">.</span><span class="n">zstd_file</span> <span class="o">=</span> <span class="n">ZstdFile</span><span class="p">(</span><span class="n">fileobj</span> <span class="k">if</span> <span class="n">fileobj</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">name</span><span class="p">,</span> <span class="n">mode</span><span class="p">,</span>
-</span><span id="ZstdTarFile-24"><a href="#ZstdTarFile-24"><span class="linenos">24</span></a>                                  <span class="n">level_or_option</span><span class="o">=</span><span class="n">clean_level_or_option</span><span class="p">(</span><span class="n">level_or_option</span><span class="p">,</span> <span class="n">mode</span><span class="p">),</span>
-</span><span id="ZstdTarFile-25"><a href="#ZstdTarFile-25"><span class="linenos">25</span></a>                                  <span class="n">zstd_dict</span><span class="o">=</span><span class="n">zstd_dict</span><span class="p">)</span>
-</span><span id="ZstdTarFile-26"><a href="#ZstdTarFile-26"><span class="linenos">26</span></a>        <span class="k">try</span><span class="p">:</span>
-</span><span id="ZstdTarFile-27"><a href="#ZstdTarFile-27"><span class="linenos">27</span></a>            <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span><span class="n">fileobj</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">zstd_file</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="n">mode</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s1">'b'</span><span class="p">,</span> <span class="s1">''</span><span class="p">),</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
-</span><span id="ZstdTarFile-28"><a href="#ZstdTarFile-28"><span class="linenos">28</span></a>        <span class="k">except</span> <span class="ne">Exception</span><span class="p">:</span>
-</span><span id="ZstdTarFile-29"><a href="#ZstdTarFile-29"><span class="linenos">29</span></a>            <span class="bp">self</span><span class="o">.</span><span class="n">zstd_file</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
-</span><span id="ZstdTarFile-30"><a href="#ZstdTarFile-30"><span class="linenos">30</span></a>            <span class="k">raise</span>
-</span><span id="ZstdTarFile-31"><a href="#ZstdTarFile-31"><span class="linenos">31</span></a>
-</span><span id="ZstdTarFile-32"><a href="#ZstdTarFile-32"><span class="linenos">32</span></a>    <span class="k">def</span><span class="w"> </span><span class="nf">close</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
-</span><span id="ZstdTarFile-33"><a href="#ZstdTarFile-33"><span class="linenos">33</span></a>        <span class="k">try</span><span class="p">:</span>
-</span><span id="ZstdTarFile-34"><a href="#ZstdTarFile-34"><span class="linenos">34</span></a>            <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
-</span><span id="ZstdTarFile-35"><a href="#ZstdTarFile-35"><span class="linenos">35</span></a>        <span class="k">finally</span><span class="p">:</span>
-</span><span id="ZstdTarFile-36"><a href="#ZstdTarFile-36"><span class="linenos">36</span></a>            <span class="bp">self</span><span class="o">.</span><span class="n">zstd_file</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="ZstdTarFile-26"><a href="#ZstdTarFile-26"><span class="linenos">26</span></a><span class="k">class</span><span class="w"> </span><span class="nc">ZstdTarFile</span><span class="p">(</span><span class="n">SafeExtractionMixin</span><span class="p">,</span> <span class="n">tarfile</span><span class="o">.</span><span class="n">TarFile</span><span class="p">):</span>
+</span><span id="ZstdTarFile-27"><a href="#ZstdTarFile-27"><span class="linenos">27</span></a>    <span class="c1"># Safe extract()/extractall() (see cofferfile.SafeExtractionMixin)</span>
+</span><span id="ZstdTarFile-28"><a href="#ZstdTarFile-28"><span class="linenos">28</span></a>
+</span><span id="ZstdTarFile-29"><a href="#ZstdTarFile-29"><span class="linenos">29</span></a>    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="s1">'r'</span><span class="p">,</span> <span class="n">fileobj</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">level_or_option</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">zstd_dict</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
+</span><span id="ZstdTarFile-30"><a href="#ZstdTarFile-30"><span class="linenos">30</span></a>
+</span><span id="ZstdTarFile-31"><a href="#ZstdTarFile-31"><span class="linenos">31</span></a>        <span class="c1"># Like tarfile.TarFile: a file object, when given, is what is read or written</span>
+</span><span id="ZstdTarFile-32"><a href="#ZstdTarFile-32"><span class="linenos">32</span></a>        <span class="c1"># (it is not closed by close(), it belongs to the caller), ``name`` is</span>
+</span><span id="ZstdTarFile-33"><a href="#ZstdTarFile-33"><span class="linenos">33</span></a>        <span class="c1"># only used when there is none.</span>
+</span><span id="ZstdTarFile-34"><a href="#ZstdTarFile-34"><span class="linenos">34</span></a>        <span class="k">if</span> <span class="n">mode</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s1">'a'</span><span class="p">):</span>
+</span><span id="ZstdTarFile-35"><a href="#ZstdTarFile-35"><span class="linenos">35</span></a>            <span class="c1"># tarfile reads an archive to append to it, a zstd stream opened for appending</span>
+</span><span id="ZstdTarFile-36"><a href="#ZstdTarFile-36"><span class="linenos">36</span></a>            <span class="c1"># can not be read: refuse before a missing file is created (finding v9-C-5)</span>
+</span><span id="ZstdTarFile-37"><a href="#ZstdTarFile-37"><span class="linenos">37</span></a>            <span class="k">raise</span> <span class="n">io</span><span class="o">.</span><span class="n">UnsupportedOperation</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Invalid mode: </span><span class="si">{</span><span class="n">mode</span><span class="si">!r}</span><span class="s2"> (a zstd tar archive can not "</span>
+</span><span id="ZstdTarFile-38"><a href="#ZstdTarFile-38"><span class="linenos">38</span></a>                <span class="s2">"be appended to)"</span><span class="p">)</span>
+</span><span id="ZstdTarFile-39"><a href="#ZstdTarFile-39"><span class="linenos">39</span></a>        <span class="bp">self</span><span class="o">.</span><span class="n">zstd_file</span> <span class="o">=</span> <span class="n">ZstdFile</span><span class="p">(</span><span class="n">fileobj</span> <span class="k">if</span> <span class="n">fileobj</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">name</span><span class="p">,</span> <span class="n">mode</span><span class="p">,</span>
+</span><span id="ZstdTarFile-40"><a href="#ZstdTarFile-40"><span class="linenos">40</span></a>                                  <span class="n">level_or_option</span><span class="o">=</span><span class="n">clean_level_or_option</span><span class="p">(</span><span class="n">level_or_option</span><span class="p">,</span> <span class="n">mode</span><span class="p">),</span>
+</span><span id="ZstdTarFile-41"><a href="#ZstdTarFile-41"><span class="linenos">41</span></a>                                  <span class="n">zstd_dict</span><span class="o">=</span><span class="n">zstd_dict</span><span class="p">)</span>
+</span><span id="ZstdTarFile-42"><a href="#ZstdTarFile-42"><span class="linenos">42</span></a>        <span class="k">try</span><span class="p">:</span>
+</span><span id="ZstdTarFile-43"><a href="#ZstdTarFile-43"><span class="linenos">43</span></a>            <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span><span class="n">fileobj</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">zstd_file</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="n">mode</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s1">'b'</span><span class="p">,</span> <span class="s1">''</span><span class="p">),</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
+</span><span id="ZstdTarFile-44"><a href="#ZstdTarFile-44"><span class="linenos">44</span></a>        <span class="k">except</span> <span class="ne">Exception</span><span class="p">:</span>
+</span><span id="ZstdTarFile-45"><a href="#ZstdTarFile-45"><span class="linenos">45</span></a>            <span class="bp">self</span><span class="o">.</span><span class="n">zstd_file</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</span><span id="ZstdTarFile-46"><a href="#ZstdTarFile-46"><span class="linenos">46</span></a>            <span class="k">raise</span>
+</span><span id="ZstdTarFile-47"><a href="#ZstdTarFile-47"><span class="linenos">47</span></a>
+</span><span id="ZstdTarFile-48"><a href="#ZstdTarFile-48"><span class="linenos">48</span></a>    <span class="k">def</span><span class="w"> </span><span class="nf">close</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+</span><span id="ZstdTarFile-49"><a href="#ZstdTarFile-49"><span class="linenos">49</span></a>        <span class="k">try</span><span class="p">:</span>
+</span><span id="ZstdTarFile-50"><a href="#ZstdTarFile-50"><span class="linenos">50</span></a>            <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</span><span id="ZstdTarFile-51"><a href="#ZstdTarFile-51"><span class="linenos">51</span></a>        <span class="k">finally</span><span class="p">:</span>
+</span><span id="ZstdTarFile-52"><a href="#ZstdTarFile-52"><span class="linenos">52</span></a>            <span class="bp">self</span><span class="o">.</span><span class="n">zstd_file</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
 </span></pre></div>
 
 
@@ -199,19 +310,24 @@ Run a patched Python for an archive you do not fully trust.</p>
 
     </div>
     <a class="headerlink" href="#ZstdTarFile.__init__"></a>
-            <div class="pdoc-code codehilite"><pre><span></span><span id="ZstdTarFile.__init__-18"><a href="#ZstdTarFile.__init__-18"><span class="linenos">18</span></a>    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="s1">'r'</span><span class="p">,</span> <span class="n">fileobj</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">level_or_option</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">zstd_dict</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
-</span><span id="ZstdTarFile.__init__-19"><a href="#ZstdTarFile.__init__-19"><span class="linenos">19</span></a>
-</span><span id="ZstdTarFile.__init__-20"><a href="#ZstdTarFile.__init__-20"><span class="linenos">20</span></a>        <span class="c1"># Like tarfile.TarFile: a file object, when given, is what is read or written</span>
-</span><span id="ZstdTarFile.__init__-21"><a href="#ZstdTarFile.__init__-21"><span class="linenos">21</span></a>        <span class="c1"># (it is not closed by close(), it belongs to the caller), ``name`` is</span>
-</span><span id="ZstdTarFile.__init__-22"><a href="#ZstdTarFile.__init__-22"><span class="linenos">22</span></a>        <span class="c1"># only used when there is none.</span>
-</span><span id="ZstdTarFile.__init__-23"><a href="#ZstdTarFile.__init__-23"><span class="linenos">23</span></a>        <span class="bp">self</span><span class="o">.</span><span class="n">zstd_file</span> <span class="o">=</span> <span class="n">ZstdFile</span><span class="p">(</span><span class="n">fileobj</span> <span class="k">if</span> <span class="n">fileobj</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">name</span><span class="p">,</span> <span class="n">mode</span><span class="p">,</span>
-</span><span id="ZstdTarFile.__init__-24"><a href="#ZstdTarFile.__init__-24"><span class="linenos">24</span></a>                                  <span class="n">level_or_option</span><span class="o">=</span><span class="n">clean_level_or_option</span><span class="p">(</span><span class="n">level_or_option</span><span class="p">,</span> <span class="n">mode</span><span class="p">),</span>
-</span><span id="ZstdTarFile.__init__-25"><a href="#ZstdTarFile.__init__-25"><span class="linenos">25</span></a>                                  <span class="n">zstd_dict</span><span class="o">=</span><span class="n">zstd_dict</span><span class="p">)</span>
-</span><span id="ZstdTarFile.__init__-26"><a href="#ZstdTarFile.__init__-26"><span class="linenos">26</span></a>        <span class="k">try</span><span class="p">:</span>
-</span><span id="ZstdTarFile.__init__-27"><a href="#ZstdTarFile.__init__-27"><span class="linenos">27</span></a>            <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span><span class="n">fileobj</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">zstd_file</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="n">mode</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s1">'b'</span><span class="p">,</span> <span class="s1">''</span><span class="p">),</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
-</span><span id="ZstdTarFile.__init__-28"><a href="#ZstdTarFile.__init__-28"><span class="linenos">28</span></a>        <span class="k">except</span> <span class="ne">Exception</span><span class="p">:</span>
-</span><span id="ZstdTarFile.__init__-29"><a href="#ZstdTarFile.__init__-29"><span class="linenos">29</span></a>            <span class="bp">self</span><span class="o">.</span><span class="n">zstd_file</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
-</span><span id="ZstdTarFile.__init__-30"><a href="#ZstdTarFile.__init__-30"><span class="linenos">30</span></a>            <span class="k">raise</span>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="ZstdTarFile.__init__-29"><a href="#ZstdTarFile.__init__-29"><span class="linenos">29</span></a>    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="s1">'r'</span><span class="p">,</span> <span class="n">fileobj</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">level_or_option</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">zstd_dict</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
+</span><span id="ZstdTarFile.__init__-30"><a href="#ZstdTarFile.__init__-30"><span class="linenos">30</span></a>
+</span><span id="ZstdTarFile.__init__-31"><a href="#ZstdTarFile.__init__-31"><span class="linenos">31</span></a>        <span class="c1"># Like tarfile.TarFile: a file object, when given, is what is read or written</span>
+</span><span id="ZstdTarFile.__init__-32"><a href="#ZstdTarFile.__init__-32"><span class="linenos">32</span></a>        <span class="c1"># (it is not closed by close(), it belongs to the caller), ``name`` is</span>
+</span><span id="ZstdTarFile.__init__-33"><a href="#ZstdTarFile.__init__-33"><span class="linenos">33</span></a>        <span class="c1"># only used when there is none.</span>
+</span><span id="ZstdTarFile.__init__-34"><a href="#ZstdTarFile.__init__-34"><span class="linenos">34</span></a>        <span class="k">if</span> <span class="n">mode</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s1">'a'</span><span class="p">):</span>
+</span><span id="ZstdTarFile.__init__-35"><a href="#ZstdTarFile.__init__-35"><span class="linenos">35</span></a>            <span class="c1"># tarfile reads an archive to append to it, a zstd stream opened for appending</span>
+</span><span id="ZstdTarFile.__init__-36"><a href="#ZstdTarFile.__init__-36"><span class="linenos">36</span></a>            <span class="c1"># can not be read: refuse before a missing file is created (finding v9-C-5)</span>
+</span><span id="ZstdTarFile.__init__-37"><a href="#ZstdTarFile.__init__-37"><span class="linenos">37</span></a>            <span class="k">raise</span> <span class="n">io</span><span class="o">.</span><span class="n">UnsupportedOperation</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Invalid mode: </span><span class="si">{</span><span class="n">mode</span><span class="si">!r}</span><span class="s2"> (a zstd tar archive can not "</span>
+</span><span id="ZstdTarFile.__init__-38"><a href="#ZstdTarFile.__init__-38"><span class="linenos">38</span></a>                <span class="s2">"be appended to)"</span><span class="p">)</span>
+</span><span id="ZstdTarFile.__init__-39"><a href="#ZstdTarFile.__init__-39"><span class="linenos">39</span></a>        <span class="bp">self</span><span class="o">.</span><span class="n">zstd_file</span> <span class="o">=</span> <span class="n">ZstdFile</span><span class="p">(</span><span class="n">fileobj</span> <span class="k">if</span> <span class="n">fileobj</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">name</span><span class="p">,</span> <span class="n">mode</span><span class="p">,</span>
+</span><span id="ZstdTarFile.__init__-40"><a href="#ZstdTarFile.__init__-40"><span class="linenos">40</span></a>                                  <span class="n">level_or_option</span><span class="o">=</span><span class="n">clean_level_or_option</span><span class="p">(</span><span class="n">level_or_option</span><span class="p">,</span> <span class="n">mode</span><span class="p">),</span>
+</span><span id="ZstdTarFile.__init__-41"><a href="#ZstdTarFile.__init__-41"><span class="linenos">41</span></a>                                  <span class="n">zstd_dict</span><span class="o">=</span><span class="n">zstd_dict</span><span class="p">)</span>
+</span><span id="ZstdTarFile.__init__-42"><a href="#ZstdTarFile.__init__-42"><span class="linenos">42</span></a>        <span class="k">try</span><span class="p">:</span>
+</span><span id="ZstdTarFile.__init__-43"><a href="#ZstdTarFile.__init__-43"><span class="linenos">43</span></a>            <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span><span class="n">fileobj</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">zstd_file</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="n">mode</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s1">'b'</span><span class="p">,</span> <span class="s1">''</span><span class="p">),</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
+</span><span id="ZstdTarFile.__init__-44"><a href="#ZstdTarFile.__init__-44"><span class="linenos">44</span></a>        <span class="k">except</span> <span class="ne">Exception</span><span class="p">:</span>
+</span><span id="ZstdTarFile.__init__-45"><a href="#ZstdTarFile.__init__-45"><span class="linenos">45</span></a>            <span class="bp">self</span><span class="o">.</span><span class="n">zstd_file</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</span><span id="ZstdTarFile.__init__-46"><a href="#ZstdTarFile.__init__-46"><span class="linenos">46</span></a>            <span class="k">raise</span>
 </span></pre></div>
 
 
@@ -248,11 +364,11 @@ can be determined, <code>mode' is overridden by</code>fileobj's mode.
 
     </div>
     <a class="headerlink" href="#ZstdTarFile.close"></a>
-            <div class="pdoc-code codehilite"><pre><span></span><span id="ZstdTarFile.close-32"><a href="#ZstdTarFile.close-32"><span class="linenos">32</span></a>    <span class="k">def</span><span class="w"> </span><span class="nf">close</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
-</span><span id="ZstdTarFile.close-33"><a href="#ZstdTarFile.close-33"><span class="linenos">33</span></a>        <span class="k">try</span><span class="p">:</span>
-</span><span id="ZstdTarFile.close-34"><a href="#ZstdTarFile.close-34"><span class="linenos">34</span></a>            <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
-</span><span id="ZstdTarFile.close-35"><a href="#ZstdTarFile.close-35"><span class="linenos">35</span></a>        <span class="k">finally</span><span class="p">:</span>
-</span><span id="ZstdTarFile.close-36"><a href="#ZstdTarFile.close-36"><span class="linenos">36</span></a>            <span class="bp">self</span><span class="o">.</span><span class="n">zstd_file</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="ZstdTarFile.close-48"><a href="#ZstdTarFile.close-48"><span class="linenos">48</span></a>    <span class="k">def</span><span class="w"> </span><span class="nf">close</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+</span><span id="ZstdTarFile.close-49"><a href="#ZstdTarFile.close-49"><span class="linenos">49</span></a>        <span class="k">try</span><span class="p">:</span>
+</span><span id="ZstdTarFile.close-50"><a href="#ZstdTarFile.close-50"><span class="linenos">50</span></a>            <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</span><span id="ZstdTarFile.close-51"><a href="#ZstdTarFile.close-51"><span class="linenos">51</span></a>        <span class="k">finally</span><span class="p">:</span>
+</span><span id="ZstdTarFile.close-52"><a href="#ZstdTarFile.close-52"><span class="linenos">52</span></a>            <span class="bp">self</span><span class="o">.</span><span class="n">zstd_file</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
 </span></pre></div>
 
 
@@ -285,36 +401,282 @@ appended to the archive.</p>
 
     </div>
     <a class="headerlink" href="#clean_level_or_option"></a>
-            <div class="pdoc-code codehilite"><pre><span></span><span id="clean_level_or_option-39"><a href="#clean_level_or_option-39"><span class="linenos">39</span></a><span class="k">def</span><span class="w"> </span><span class="nf">clean_level_or_option</span><span class="p">(</span><span class="n">level_or_option</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="s1">'r'</span><span class="p">):</span>
-</span><span id="clean_level_or_option-40"><a href="#clean_level_or_option-40"><span class="linenos">40</span></a>    <span class="k">if</span> <span class="n">level_or_option</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-</span><span id="clean_level_or_option-41"><a href="#clean_level_or_option-41"><span class="linenos">41</span></a>        <span class="k">return</span>
-</span><span id="clean_level_or_option-42"><a href="#clean_level_or_option-42"><span class="linenos">42</span></a>    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">level_or_option</span><span class="p">,</span> <span class="nb">int</span><span class="p">)</span> <span class="ow">and</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">level_or_option</span><span class="p">,</span> <span class="nb">bool</span><span class="p">):</span>
-</span><span id="clean_level_or_option-43"><a href="#clean_level_or_option-43"><span class="linenos">43</span></a>        <span class="c1"># A compression level, which pyzstd accepts when compressing (finding v6-C-9).</span>
-</span><span id="clean_level_or_option-44"><a href="#clean_level_or_option-44"><span class="linenos">44</span></a>        <span class="c1"># It means nothing when reading: dropped like the compression options are.</span>
-</span><span id="clean_level_or_option-45"><a href="#clean_level_or_option-45"><span class="linenos">45</span></a>        <span class="k">return</span> <span class="kc">None</span> <span class="k">if</span> <span class="s1">'r'</span> <span class="ow">in</span> <span class="n">mode</span> <span class="k">else</span> <span class="n">level_or_option</span>
-</span><span id="clean_level_or_option-46"><a href="#clean_level_or_option-46"><span class="linenos">46</span></a>    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">level_or_option</span><span class="p">,</span> <span class="nb">dict</span><span class="p">):</span>
-</span><span id="clean_level_or_option-47"><a href="#clean_level_or_option-47"><span class="linenos">47</span></a>        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"level_or_option must be None, an int level or a dict of "</span>
-</span><span id="clean_level_or_option-48"><a href="#clean_level_or_option-48"><span class="linenos">48</span></a>                        <span class="sa">f</span><span class="s2">"pyzstd.CParameter / DParameter, not </span><span class="si">{</span><span class="n">level_or_option</span><span class="si">!r}</span><span class="s2">"</span><span class="p">)</span>
-</span><span id="clean_level_or_option-49"><a href="#clean_level_or_option-49"><span class="linenos">49</span></a>    <span class="n">ret</span> <span class="o">=</span> <span class="p">{}</span>
-</span><span id="clean_level_or_option-50"><a href="#clean_level_or_option-50"><span class="linenos">50</span></a>    <span class="k">if</span> <span class="s1">'r'</span> <span class="ow">in</span> <span class="n">mode</span><span class="p">:</span>
-</span><span id="clean_level_or_option-51"><a href="#clean_level_or_option-51"><span class="linenos">51</span></a>        <span class="n">wanted</span> <span class="o">=</span> <span class="n">DParameter</span>
-</span><span id="clean_level_or_option-52"><a href="#clean_level_or_option-52"><span class="linenos">52</span></a>    <span class="k">else</span><span class="p">:</span>
-</span><span id="clean_level_or_option-53"><a href="#clean_level_or_option-53"><span class="linenos">53</span></a>        <span class="n">wanted</span> <span class="o">=</span> <span class="n">CParameter</span>
-</span><span id="clean_level_or_option-54"><a href="#clean_level_or_option-54"><span class="linenos">54</span></a>    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">level_or_option</span><span class="p">:</span>
-</span><span id="clean_level_or_option-55"><a href="#clean_level_or_option-55"><span class="linenos">55</span></a>        <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">i</span><span class="p">,</span> <span class="p">(</span><span class="n">CParameter</span><span class="p">,</span> <span class="n">DParameter</span><span class="p">)):</span>
-</span><span id="clean_level_or_option-56"><a href="#clean_level_or_option-56"><span class="linenos">56</span></a>            <span class="c1"># A typo (a string key, an int...) used to be silently dropped:</span>
-</span><span id="clean_level_or_option-57"><a href="#clean_level_or_option-57"><span class="linenos">57</span></a>            <span class="c1"># the option changed nothing and the user never knew.</span>
-</span><span id="clean_level_or_option-58"><a href="#clean_level_or_option-58"><span class="linenos">58</span></a>            <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Invalid zstd option key: </span><span class="si">{</span><span class="n">i</span><span class="si">!r}</span><span class="s2"> "</span>
-</span><span id="clean_level_or_option-59"><a href="#clean_level_or_option-59"><span class="linenos">59</span></a>                <span class="sa">f</span><span class="s2">"(must be a pyzstd.</span><span class="si">{</span><span class="n">wanted</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2"> for mode </span><span class="si">{</span><span class="n">mode</span><span class="si">!r}</span><span class="s2">)"</span><span class="p">)</span>
-</span><span id="clean_level_or_option-60"><a href="#clean_level_or_option-60"><span class="linenos">60</span></a>        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">i</span><span class="p">,</span> <span class="n">wanted</span><span class="p">):</span>
-</span><span id="clean_level_or_option-61"><a href="#clean_level_or_option-61"><span class="linenos">61</span></a>            <span class="n">ret</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">=</span> <span class="n">level_or_option</span><span class="p">[</span><span class="n">i</span><span class="p">]</span>
-</span><span id="clean_level_or_option-62"><a href="#clean_level_or_option-62"><span class="linenos">62</span></a>    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">ret</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
-</span><span id="clean_level_or_option-63"><a href="#clean_level_or_option-63"><span class="linenos">63</span></a>        <span class="k">return</span>
-</span><span id="clean_level_or_option-64"><a href="#clean_level_or_option-64"><span class="linenos">64</span></a>    <span class="k">return</span> <span class="n">ret</span>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="clean_level_or_option-55"><a href="#clean_level_or_option-55"><span class="linenos">55</span></a><span class="k">def</span><span class="w"> </span><span class="nf">clean_level_or_option</span><span class="p">(</span><span class="n">level_or_option</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="s1">'r'</span><span class="p">):</span>
+</span><span id="clean_level_or_option-56"><a href="#clean_level_or_option-56"><span class="linenos">56</span></a>    <span class="k">if</span> <span class="n">level_or_option</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="clean_level_or_option-57"><a href="#clean_level_or_option-57"><span class="linenos">57</span></a>        <span class="k">return</span>
+</span><span id="clean_level_or_option-58"><a href="#clean_level_or_option-58"><span class="linenos">58</span></a>    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">level_or_option</span><span class="p">,</span> <span class="nb">int</span><span class="p">)</span> <span class="ow">and</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">level_or_option</span><span class="p">,</span> <span class="nb">bool</span><span class="p">):</span>
+</span><span id="clean_level_or_option-59"><a href="#clean_level_or_option-59"><span class="linenos">59</span></a>        <span class="c1"># A compression level, which pyzstd accepts when compressing (finding v6-C-9).</span>
+</span><span id="clean_level_or_option-60"><a href="#clean_level_or_option-60"><span class="linenos">60</span></a>        <span class="c1"># It means nothing when reading: dropped like the compression options are.</span>
+</span><span id="clean_level_or_option-61"><a href="#clean_level_or_option-61"><span class="linenos">61</span></a>        <span class="k">return</span> <span class="kc">None</span> <span class="k">if</span> <span class="s1">'r'</span> <span class="ow">in</span> <span class="n">mode</span> <span class="k">else</span> <span class="n">level_or_option</span>
+</span><span id="clean_level_or_option-62"><a href="#clean_level_or_option-62"><span class="linenos">62</span></a>    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">level_or_option</span><span class="p">,</span> <span class="nb">dict</span><span class="p">):</span>
+</span><span id="clean_level_or_option-63"><a href="#clean_level_or_option-63"><span class="linenos">63</span></a>        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"level_or_option must be None, an int level or a dict of "</span>
+</span><span id="clean_level_or_option-64"><a href="#clean_level_or_option-64"><span class="linenos">64</span></a>                        <span class="sa">f</span><span class="s2">"pyzstd.CParameter / DParameter, not </span><span class="si">{</span><span class="n">level_or_option</span><span class="si">!r}</span><span class="s2">"</span><span class="p">)</span>
+</span><span id="clean_level_or_option-65"><a href="#clean_level_or_option-65"><span class="linenos">65</span></a>    <span class="n">ret</span> <span class="o">=</span> <span class="p">{}</span>
+</span><span id="clean_level_or_option-66"><a href="#clean_level_or_option-66"><span class="linenos">66</span></a>    <span class="k">if</span> <span class="s1">'r'</span> <span class="ow">in</span> <span class="n">mode</span><span class="p">:</span>
+</span><span id="clean_level_or_option-67"><a href="#clean_level_or_option-67"><span class="linenos">67</span></a>        <span class="n">wanted</span> <span class="o">=</span> <span class="n">DParameter</span>
+</span><span id="clean_level_or_option-68"><a href="#clean_level_or_option-68"><span class="linenos">68</span></a>    <span class="k">else</span><span class="p">:</span>
+</span><span id="clean_level_or_option-69"><a href="#clean_level_or_option-69"><span class="linenos">69</span></a>        <span class="n">wanted</span> <span class="o">=</span> <span class="n">CParameter</span>
+</span><span id="clean_level_or_option-70"><a href="#clean_level_or_option-70"><span class="linenos">70</span></a>    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">level_or_option</span><span class="p">:</span>
+</span><span id="clean_level_or_option-71"><a href="#clean_level_or_option-71"><span class="linenos">71</span></a>        <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">i</span><span class="p">,</span> <span class="p">(</span><span class="n">CParameter</span><span class="p">,</span> <span class="n">DParameter</span><span class="p">)):</span>
+</span><span id="clean_level_or_option-72"><a href="#clean_level_or_option-72"><span class="linenos">72</span></a>            <span class="c1"># A typo (a string key, an int...) used to be silently dropped:</span>
+</span><span id="clean_level_or_option-73"><a href="#clean_level_or_option-73"><span class="linenos">73</span></a>            <span class="c1"># the option changed nothing and the user never knew.</span>
+</span><span id="clean_level_or_option-74"><a href="#clean_level_or_option-74"><span class="linenos">74</span></a>            <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Invalid zstd option key: </span><span class="si">{</span><span class="n">i</span><span class="si">!r}</span><span class="s2"> "</span>
+</span><span id="clean_level_or_option-75"><a href="#clean_level_or_option-75"><span class="linenos">75</span></a>                <span class="sa">f</span><span class="s2">"(must be a pyzstd.</span><span class="si">{</span><span class="n">wanted</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2"> for mode </span><span class="si">{</span><span class="n">mode</span><span class="si">!r}</span><span class="s2">)"</span><span class="p">)</span>
+</span><span id="clean_level_or_option-76"><a href="#clean_level_or_option-76"><span class="linenos">76</span></a>        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">i</span><span class="p">,</span> <span class="n">wanted</span><span class="p">):</span>
+</span><span id="clean_level_or_option-77"><a href="#clean_level_or_option-77"><span class="linenos">77</span></a>            <span class="n">ret</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">=</span> <span class="n">level_or_option</span><span class="p">[</span><span class="n">i</span><span class="p">]</span>
+</span><span id="clean_level_or_option-78"><a href="#clean_level_or_option-78"><span class="linenos">78</span></a>    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">ret</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+</span><span id="clean_level_or_option-79"><a href="#clean_level_or_option-79"><span class="linenos">79</span></a>        <span class="k">return</span>
+</span><span id="clean_level_or_option-80"><a href="#clean_level_or_option-80"><span class="linenos">80</span></a>    <span class="k">return</span> <span class="n">ret</span>
 </span></pre></div>
 
 
     
+
+                </section>
+                <section id="ZstdCofferFile">
+                            <input id="ZstdCofferFile-view-source" class="view-source-toggle-state" type="checkbox" aria-hidden="true" tabindex="-1">
+<div class="attr class">
+            
+    <span class="def">class</span>
+    <span class="name">ZstdCofferFile</span><wbr>(<span class="base"><a href="../cofferfile.html#AbortOnErrorMixin">cofferfile.AbortOnErrorMixin</a></span>, <span class="base">pyzstd.ZstdFile</span>):
+
+                <label class="view-source-button" for="ZstdCofferFile-view-source"><span>View Source</span></label>
+
+    </div>
+    <a class="headerlink" href="#ZstdCofferFile"></a>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="ZstdCofferFile-83"><a href="#ZstdCofferFile-83"><span class="linenos"> 83</span></a><span class="k">class</span><span class="w"> </span><span class="nc">ZstdCofferFile</span><span class="p">(</span><span class="n">AbortOnErrorMixin</span><span class="p">,</span> <span class="n">ZstdFile</span><span class="p">):</span>
+</span><span id="ZstdCofferFile-84"><a href="#ZstdCofferFile-84"><span class="linenos"> 84</span></a><span class="w">    </span><span class="sd">"""Zstd compression inside an encrypted file. The cipher packages subclass it::</span>
+</span><span id="ZstdCofferFile-85"><a href="#ZstdCofferFile-85"><span class="linenos"> 85</span></a>
+</span><span id="ZstdCofferFile-86"><a href="#ZstdCofferFile-86"><span class="linenos"> 86</span></a><span class="sd">        class FernetFile(ZstdCofferFile):</span>
+</span><span id="ZstdCofferFile-87"><a href="#ZstdCofferFile-87"><span class="linenos"> 87</span></a><span class="sd">            coffer_class = fernetfile.FernetFile   # the EncryptFile of the cipher</span>
+</span><span id="ZstdCofferFile-88"><a href="#ZstdCofferFile-88"><span class="linenos"> 88</span></a><span class="sd">            _encrypted_attr = 'fernet_file'        # its attribute</span>
+</span><span id="ZstdCofferFile-89"><a href="#ZstdCofferFile-89"><span class="linenos"> 89</span></a>
+</span><span id="ZstdCofferFile-90"><a href="#ZstdCofferFile-90"><span class="linenos"> 90</span></a><span class="sd">    Keyword arguments of the encrypted file (:data:`cofferfile.FILE_OPTIONS` and the</span>
+</span><span id="ZstdCofferFile-91"><a href="#ZstdCofferFile-91"><span class="linenos"> 91</span></a><span class="sd">    ``key_args`` of ``coffer_class``) go to it, the others to ``pyzstd.ZstdFile``.</span>
+</span><span id="ZstdCofferFile-92"><a href="#ZstdCofferFile-92"><span class="linenos"> 92</span></a><span class="sd">    """</span>
+</span><span id="ZstdCofferFile-93"><a href="#ZstdCofferFile-93"><span class="linenos"> 93</span></a>
+</span><span id="ZstdCofferFile-94"><a href="#ZstdCofferFile-94"><span class="linenos"> 94</span></a>    <span class="n">coffer_class</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="ZstdCofferFile-95"><a href="#ZstdCofferFile-95"><span class="linenos"> 95</span></a>    <span class="n">_encrypted_attr</span> <span class="o">=</span> <span class="s1">'coffer_file'</span>
+</span><span id="ZstdCofferFile-96"><a href="#ZstdCofferFile-96"><span class="linenos"> 96</span></a>
+</span><span id="ZstdCofferFile-97"><a href="#ZstdCofferFile-97"><span class="linenos"> 97</span></a>    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">filename</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="s1">'r'</span><span class="p">,</span> <span class="n">fileobj</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">chunk_size</span><span class="o">=</span><span class="n">CHUNK_SIZE</span><span class="p">,</span>
+</span><span id="ZstdCofferFile-98"><a href="#ZstdCofferFile-98"><span class="linenos"> 98</span></a>            <span class="n">level_or_option</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">zstd_dict</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
+</span><span id="ZstdCofferFile-99"><a href="#ZstdCofferFile-99"><span class="linenos"> 99</span></a>        <span class="n">kwargs</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="s1">'cryptor'</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+</span><span id="ZstdCofferFile-100"><a href="#ZstdCofferFile-100"><span class="linenos">100</span></a>        <span class="n">names</span> <span class="o">=</span> <span class="n">FILE_OPTIONS</span> <span class="o">|</span> <span class="nb">set</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">coffer_class</span><span class="o">.</span><span class="n">key_args</span><span class="p">)</span>
+</span><span id="ZstdCofferFile-101"><a href="#ZstdCofferFile-101"><span class="linenos">101</span></a>        <span class="n">file_args</span> <span class="o">=</span> <span class="p">{</span><span class="n">name</span><span class="p">:</span> <span class="n">kwargs</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="n">name</span><span class="p">)</span> <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="nb">list</span><span class="p">(</span><span class="n">kwargs</span><span class="p">)</span> <span class="k">if</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">names</span><span class="p">}</span>
+</span><span id="ZstdCofferFile-102"><a href="#ZstdCofferFile-102"><span class="linenos">102</span></a>        <span class="n">level_or_option</span> <span class="o">=</span> <span class="n">clean_level_or_option</span><span class="p">(</span><span class="n">level_or_option</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="n">mode</span><span class="p">)</span>
+</span><span id="ZstdCofferFile-103"><a href="#ZstdCofferFile-103"><span class="linenos">103</span></a>        <span class="k">if</span> <span class="ow">not</span> <span class="n">mode</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s1">'r'</span><span class="p">):</span>
+</span><span id="ZstdCofferFile-104"><a href="#ZstdCofferFile-104"><span class="linenos">104</span></a>            <span class="c1"># Opening truncates the file: try the zstd arguments on a scratch</span>
+</span><span id="ZstdCofferFile-105"><a href="#ZstdCofferFile-105"><span class="linenos">105</span></a>            <span class="c1"># buffer first, so that a bad one destroys nothing</span>
+</span><span id="ZstdCofferFile-106"><a href="#ZstdCofferFile-106"><span class="linenos">106</span></a>            <span class="n">ZstdFile</span><span class="p">(</span><span class="n">io</span><span class="o">.</span><span class="n">BytesIO</span><span class="p">(),</span> <span class="n">mode</span><span class="o">=</span><span class="n">mode</span><span class="p">,</span> <span class="n">zstd_dict</span><span class="o">=</span><span class="n">zstd_dict</span><span class="p">,</span>
+</span><span id="ZstdCofferFile-107"><a href="#ZstdCofferFile-107"><span class="linenos">107</span></a>                <span class="n">level_or_option</span><span class="o">=</span><span class="n">level_or_option</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</span><span id="ZstdCofferFile-108"><a href="#ZstdCofferFile-108"><span class="linenos">108</span></a>        <span class="n">inner</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">coffer_class</span><span class="p">(</span><span class="n">filename</span><span class="p">,</span> <span class="n">mode</span><span class="p">,</span> <span class="n">fileobj</span><span class="o">=</span><span class="n">fileobj</span><span class="p">,</span> <span class="n">chunk_size</span><span class="o">=</span><span class="n">chunk_size</span><span class="p">,</span>
+</span><span id="ZstdCofferFile-109"><a href="#ZstdCofferFile-109"><span class="linenos">109</span></a>            <span class="o">**</span><span class="n">file_args</span><span class="p">)</span>
+</span><span id="ZstdCofferFile-110"><a href="#ZstdCofferFile-110"><span class="linenos">110</span></a>        <span class="nb">setattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_encrypted_attr</span><span class="p">,</span> <span class="n">inner</span><span class="p">)</span>
+</span><span id="ZstdCofferFile-111"><a href="#ZstdCofferFile-111"><span class="linenos">111</span></a>        <span class="k">try</span><span class="p">:</span>
+</span><span id="ZstdCofferFile-112"><a href="#ZstdCofferFile-112"><span class="linenos">112</span></a>            <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span><span class="n">inner</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="n">mode</span><span class="p">,</span> <span class="n">zstd_dict</span><span class="o">=</span><span class="n">zstd_dict</span><span class="p">,</span>
+</span><span id="ZstdCofferFile-113"><a href="#ZstdCofferFile-113"><span class="linenos">113</span></a>                <span class="n">level_or_option</span><span class="o">=</span><span class="n">level_or_option</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
+</span><span id="ZstdCofferFile-114"><a href="#ZstdCofferFile-114"><span class="linenos">114</span></a>        <span class="k">except</span> <span class="ne">BaseException</span><span class="p">:</span>
+</span><span id="ZstdCofferFile-115"><a href="#ZstdCofferFile-115"><span class="linenos">115</span></a>            <span class="c1"># Never seal or commit a half built file. Not for a plain append:</span>
+</span><span id="ZstdCofferFile-116"><a href="#ZstdCofferFile-116"><span class="linenos">116</span></a>            <span class="c1"># aborting it would leave the existing file without its end marker</span>
+</span><span id="ZstdCofferFile-117"><a href="#ZstdCofferFile-117"><span class="linenos">117</span></a>            <span class="k">if</span> <span class="n">file_args</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s1">'atomic'</span><span class="p">)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">mode</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s1">'a'</span><span class="p">):</span>
+</span><span id="ZstdCofferFile-118"><a href="#ZstdCofferFile-118"><span class="linenos">118</span></a>                <span class="n">inner</span><span class="o">.</span><span class="n">abort</span><span class="p">()</span>
+</span><span id="ZstdCofferFile-119"><a href="#ZstdCofferFile-119"><span class="linenos">119</span></a>            <span class="n">inner</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</span><span id="ZstdCofferFile-120"><a href="#ZstdCofferFile-120"><span class="linenos">120</span></a>            <span class="k">raise</span>
+</span><span id="ZstdCofferFile-121"><a href="#ZstdCofferFile-121"><span class="linenos">121</span></a>
+</span><span id="ZstdCofferFile-122"><a href="#ZstdCofferFile-122"><span class="linenos">122</span></a>    <span class="nd">@property</span>
+</span><span id="ZstdCofferFile-123"><a href="#ZstdCofferFile-123"><span class="linenos">123</span></a>    <span class="k">def</span><span class="w"> </span><span class="nf">anchor</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+</span><span id="ZstdCofferFile-124"><a href="#ZstdCofferFile-124"><span class="linenos">124</span></a><span class="w">        </span><span class="sd">""":attr:`cofferfile.EncryptFile.anchor` of the encrypted file."""</span>
+</span><span id="ZstdCofferFile-125"><a href="#ZstdCofferFile-125"><span class="linenos">125</span></a>        <span class="k">return</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_encrypted_attr</span><span class="p">)</span><span class="o">.</span><span class="n">anchor</span>
+</span><span id="ZstdCofferFile-126"><a href="#ZstdCofferFile-126"><span class="linenos">126</span></a>
+</span><span id="ZstdCofferFile-127"><a href="#ZstdCofferFile-127"><span class="linenos">127</span></a>    <span class="k">def</span><span class="w"> </span><span class="fm">__repr__</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+</span><span id="ZstdCofferFile-128"><a href="#ZstdCofferFile-128"><span class="linenos">128</span></a>        <span class="n">inner</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_encrypted_attr</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+</span><span id="ZstdCofferFile-129"><a href="#ZstdCofferFile-129"><span class="linenos">129</span></a>        <span class="k">return</span> <span class="sa">f</span><span class="s1">'&lt;</span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s1"> </span><span class="si">{</span><span class="n">inner</span><span class="si">!r}</span><span class="s1"> </span><span class="si">{</span><span class="nb">hex</span><span class="p">(</span><span class="nb">id</span><span class="p">(</span><span class="bp">self</span><span class="p">))</span><span class="si">}</span><span class="s1">&gt;'</span>
+</span><span id="ZstdCofferFile-130"><a href="#ZstdCofferFile-130"><span class="linenos">130</span></a>
+</span><span id="ZstdCofferFile-131"><a href="#ZstdCofferFile-131"><span class="linenos">131</span></a>    <span class="k">def</span><span class="w"> </span><span class="nf">close</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+</span><span id="ZstdCofferFile-132"><a href="#ZstdCofferFile-132"><span class="linenos">132</span></a>        <span class="n">inner</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_encrypted_attr</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+</span><span id="ZstdCofferFile-133"><a href="#ZstdCofferFile-133"><span class="linenos">133</span></a>        <span class="k">try</span><span class="p">:</span>
+</span><span id="ZstdCofferFile-134"><a href="#ZstdCofferFile-134"><span class="linenos">134</span></a>            <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</span><span id="ZstdCofferFile-135"><a href="#ZstdCofferFile-135"><span class="linenos">135</span></a>        <span class="k">except</span> <span class="ne">BaseException</span><span class="p">:</span>
+</span><span id="ZstdCofferFile-136"><a href="#ZstdCofferFile-136"><span class="linenos">136</span></a>            <span class="c1"># What zstd had not flushed is lost: never seal or commit the rest</span>
+</span><span id="ZstdCofferFile-137"><a href="#ZstdCofferFile-137"><span class="linenos">137</span></a>            <span class="k">if</span> <span class="n">inner</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="ZstdCofferFile-138"><a href="#ZstdCofferFile-138"><span class="linenos">138</span></a>                <span class="n">inner</span><span class="o">.</span><span class="n">abort</span><span class="p">()</span>
+</span><span id="ZstdCofferFile-139"><a href="#ZstdCofferFile-139"><span class="linenos">139</span></a>            <span class="k">raise</span>
+</span><span id="ZstdCofferFile-140"><a href="#ZstdCofferFile-140"><span class="linenos">140</span></a>        <span class="k">finally</span><span class="p">:</span>
+</span><span id="ZstdCofferFile-141"><a href="#ZstdCofferFile-141"><span class="linenos">141</span></a>            <span class="k">if</span> <span class="n">inner</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="ZstdCofferFile-142"><a href="#ZstdCofferFile-142"><span class="linenos">142</span></a>                <span class="n">inner</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</span></pre></div>
+
+
+            <div class="docstring"><p>Zstd compression inside an encrypted file. The cipher packages subclass it::</p>
+
+<pre><code>class FernetFile(ZstdCofferFile):
+    coffer_class = fernetfile.FernetFile   # the EncryptFile of the cipher
+    _encrypted_attr = 'fernet_file'        # its attribute
+</code></pre>
+
+<p>Keyword arguments of the encrypted file (<code>cofferfile.FILE_OPTIONS</code> and the
+<code>key_args</code> of <code><a href="#ZstdCofferFile.coffer_class">coffer_class</a></code>) go to it, the others to <code>pyzstd.ZstdFile</code>.</p>
+</div>
+
+
+                            <div id="ZstdCofferFile.__init__" class="classattr">
+                                        <input id="ZstdCofferFile.__init__-view-source" class="view-source-toggle-state" type="checkbox" aria-hidden="true" tabindex="-1">
+<div class="attr function">
+            
+        <span class="name">ZstdCofferFile</span><span class="signature pdoc-code multiline">(<span class="param">	<span class="n">filename</span><span class="o">=</span><span class="kc">None</span>,</span><span class="param">	<span class="n">mode</span><span class="o">=</span><span class="s1">'r'</span>,</span><span class="param">	<span class="n">fileobj</span><span class="o">=</span><span class="kc">None</span>,</span><span class="param">	<span class="n">chunk_size</span><span class="o">=</span><span class="mi">65504</span>,</span><span class="param">	<span class="n">level_or_option</span><span class="o">=</span><span class="kc">None</span>,</span><span class="param">	<span class="n">zstd_dict</span><span class="o">=</span><span class="kc">None</span>,</span><span class="param">	<span class="o">**</span><span class="n">kwargs</span></span>)</span>
+
+                <label class="view-source-button" for="ZstdCofferFile.__init__-view-source"><span>View Source</span></label>
+
+    </div>
+    <a class="headerlink" href="#ZstdCofferFile.__init__"></a>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="ZstdCofferFile.__init__-97"><a href="#ZstdCofferFile.__init__-97"><span class="linenos"> 97</span></a>    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">filename</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="s1">'r'</span><span class="p">,</span> <span class="n">fileobj</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">chunk_size</span><span class="o">=</span><span class="n">CHUNK_SIZE</span><span class="p">,</span>
+</span><span id="ZstdCofferFile.__init__-98"><a href="#ZstdCofferFile.__init__-98"><span class="linenos"> 98</span></a>            <span class="n">level_or_option</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">zstd_dict</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
+</span><span id="ZstdCofferFile.__init__-99"><a href="#ZstdCofferFile.__init__-99"><span class="linenos"> 99</span></a>        <span class="n">kwargs</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="s1">'cryptor'</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+</span><span id="ZstdCofferFile.__init__-100"><a href="#ZstdCofferFile.__init__-100"><span class="linenos">100</span></a>        <span class="n">names</span> <span class="o">=</span> <span class="n">FILE_OPTIONS</span> <span class="o">|</span> <span class="nb">set</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">coffer_class</span><span class="o">.</span><span class="n">key_args</span><span class="p">)</span>
+</span><span id="ZstdCofferFile.__init__-101"><a href="#ZstdCofferFile.__init__-101"><span class="linenos">101</span></a>        <span class="n">file_args</span> <span class="o">=</span> <span class="p">{</span><span class="n">name</span><span class="p">:</span> <span class="n">kwargs</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="n">name</span><span class="p">)</span> <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="nb">list</span><span class="p">(</span><span class="n">kwargs</span><span class="p">)</span> <span class="k">if</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">names</span><span class="p">}</span>
+</span><span id="ZstdCofferFile.__init__-102"><a href="#ZstdCofferFile.__init__-102"><span class="linenos">102</span></a>        <span class="n">level_or_option</span> <span class="o">=</span> <span class="n">clean_level_or_option</span><span class="p">(</span><span class="n">level_or_option</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="n">mode</span><span class="p">)</span>
+</span><span id="ZstdCofferFile.__init__-103"><a href="#ZstdCofferFile.__init__-103"><span class="linenos">103</span></a>        <span class="k">if</span> <span class="ow">not</span> <span class="n">mode</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s1">'r'</span><span class="p">):</span>
+</span><span id="ZstdCofferFile.__init__-104"><a href="#ZstdCofferFile.__init__-104"><span class="linenos">104</span></a>            <span class="c1"># Opening truncates the file: try the zstd arguments on a scratch</span>
+</span><span id="ZstdCofferFile.__init__-105"><a href="#ZstdCofferFile.__init__-105"><span class="linenos">105</span></a>            <span class="c1"># buffer first, so that a bad one destroys nothing</span>
+</span><span id="ZstdCofferFile.__init__-106"><a href="#ZstdCofferFile.__init__-106"><span class="linenos">106</span></a>            <span class="n">ZstdFile</span><span class="p">(</span><span class="n">io</span><span class="o">.</span><span class="n">BytesIO</span><span class="p">(),</span> <span class="n">mode</span><span class="o">=</span><span class="n">mode</span><span class="p">,</span> <span class="n">zstd_dict</span><span class="o">=</span><span class="n">zstd_dict</span><span class="p">,</span>
+</span><span id="ZstdCofferFile.__init__-107"><a href="#ZstdCofferFile.__init__-107"><span class="linenos">107</span></a>                <span class="n">level_or_option</span><span class="o">=</span><span class="n">level_or_option</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</span><span id="ZstdCofferFile.__init__-108"><a href="#ZstdCofferFile.__init__-108"><span class="linenos">108</span></a>        <span class="n">inner</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">coffer_class</span><span class="p">(</span><span class="n">filename</span><span class="p">,</span> <span class="n">mode</span><span class="p">,</span> <span class="n">fileobj</span><span class="o">=</span><span class="n">fileobj</span><span class="p">,</span> <span class="n">chunk_size</span><span class="o">=</span><span class="n">chunk_size</span><span class="p">,</span>
+</span><span id="ZstdCofferFile.__init__-109"><a href="#ZstdCofferFile.__init__-109"><span class="linenos">109</span></a>            <span class="o">**</span><span class="n">file_args</span><span class="p">)</span>
+</span><span id="ZstdCofferFile.__init__-110"><a href="#ZstdCofferFile.__init__-110"><span class="linenos">110</span></a>        <span class="nb">setattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_encrypted_attr</span><span class="p">,</span> <span class="n">inner</span><span class="p">)</span>
+</span><span id="ZstdCofferFile.__init__-111"><a href="#ZstdCofferFile.__init__-111"><span class="linenos">111</span></a>        <span class="k">try</span><span class="p">:</span>
+</span><span id="ZstdCofferFile.__init__-112"><a href="#ZstdCofferFile.__init__-112"><span class="linenos">112</span></a>            <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span><span class="n">inner</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="n">mode</span><span class="p">,</span> <span class="n">zstd_dict</span><span class="o">=</span><span class="n">zstd_dict</span><span class="p">,</span>
+</span><span id="ZstdCofferFile.__init__-113"><a href="#ZstdCofferFile.__init__-113"><span class="linenos">113</span></a>                <span class="n">level_or_option</span><span class="o">=</span><span class="n">level_or_option</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
+</span><span id="ZstdCofferFile.__init__-114"><a href="#ZstdCofferFile.__init__-114"><span class="linenos">114</span></a>        <span class="k">except</span> <span class="ne">BaseException</span><span class="p">:</span>
+</span><span id="ZstdCofferFile.__init__-115"><a href="#ZstdCofferFile.__init__-115"><span class="linenos">115</span></a>            <span class="c1"># Never seal or commit a half built file. Not for a plain append:</span>
+</span><span id="ZstdCofferFile.__init__-116"><a href="#ZstdCofferFile.__init__-116"><span class="linenos">116</span></a>            <span class="c1"># aborting it would leave the existing file without its end marker</span>
+</span><span id="ZstdCofferFile.__init__-117"><a href="#ZstdCofferFile.__init__-117"><span class="linenos">117</span></a>            <span class="k">if</span> <span class="n">file_args</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s1">'atomic'</span><span class="p">)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">mode</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s1">'a'</span><span class="p">):</span>
+</span><span id="ZstdCofferFile.__init__-118"><a href="#ZstdCofferFile.__init__-118"><span class="linenos">118</span></a>                <span class="n">inner</span><span class="o">.</span><span class="n">abort</span><span class="p">()</span>
+</span><span id="ZstdCofferFile.__init__-119"><a href="#ZstdCofferFile.__init__-119"><span class="linenos">119</span></a>            <span class="n">inner</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</span><span id="ZstdCofferFile.__init__-120"><a href="#ZstdCofferFile.__init__-120"><span class="linenos">120</span></a>            <span class="k">raise</span>
+</span></pre></div>
+
+
+            <div class="docstring"><p>Open a zstd compressed file in binary mode.</p>
+
+<p>filename can be either an actual file name (given as a str, bytes, or
+PathLike object), in which case the named file is opened, or it can be
+an existing file object to read from or write to.</p>
+
+<p>mode can be "r" for reading (default), "w" for (over)writing, "x" for
+creating exclusively, or "a" for appending. These can equivalently be
+given as "rb", "wb", "xb" and "ab" respectively.</p>
+
+<p>Parameters
+level_or_option: When it's an int object, it represents compression
+    level. When it's a dict object, it contains advanced compression
+    parameters. Note, in read mode (decompression), it can only be a
+    dict object, that represents decompression option. It doesn't
+    support int type compression level in this case.
+zstd_dict: A ZstdDict object, pre-trained dictionary for compression /
+    decompression.</p>
+</div>
+
+
+                            </div>
+                            <div id="ZstdCofferFile.coffer_class" class="classattr">
+                                <div class="attr variable">
+            <span class="name">coffer_class</span>        =
+<span class="default_value">None</span>
+
+        
+    </div>
+    <a class="headerlink" href="#ZstdCofferFile.coffer_class"></a>
+    
+    
+
+                            </div>
+                            <div id="ZstdCofferFile.anchor" class="classattr">
+                                        <input id="ZstdCofferFile.anchor-view-source" class="view-source-toggle-state" type="checkbox" aria-hidden="true" tabindex="-1">
+<div class="attr variable">
+            <span class="name">anchor</span>
+
+                <label class="view-source-button" for="ZstdCofferFile.anchor-view-source"><span>View Source</span></label>
+
+    </div>
+    <a class="headerlink" href="#ZstdCofferFile.anchor"></a>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="ZstdCofferFile.anchor-122"><a href="#ZstdCofferFile.anchor-122"><span class="linenos">122</span></a>    <span class="nd">@property</span>
+</span><span id="ZstdCofferFile.anchor-123"><a href="#ZstdCofferFile.anchor-123"><span class="linenos">123</span></a>    <span class="k">def</span><span class="w"> </span><span class="nf">anchor</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+</span><span id="ZstdCofferFile.anchor-124"><a href="#ZstdCofferFile.anchor-124"><span class="linenos">124</span></a><span class="w">        </span><span class="sd">""":attr:`cofferfile.EncryptFile.anchor` of the encrypted file."""</span>
+</span><span id="ZstdCofferFile.anchor-125"><a href="#ZstdCofferFile.anchor-125"><span class="linenos">125</span></a>        <span class="k">return</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_encrypted_attr</span><span class="p">)</span><span class="o">.</span><span class="n">anchor</span>
+</span></pre></div>
+
+
+            <div class="docstring"><p><code><a href="../cofferfile.html#EncryptFile.anchor">cofferfile.EncryptFile.anchor</a></code> of the encrypted file.</p>
+</div>
+
+
+                            </div>
+                            <div id="ZstdCofferFile.close" class="classattr">
+                                        <input id="ZstdCofferFile.close-view-source" class="view-source-toggle-state" type="checkbox" aria-hidden="true" tabindex="-1">
+<div class="attr function">
+            
+        <span class="def">def</span>
+        <span class="name">close</span><span class="signature pdoc-code condensed">(<span class="param"><span class="bp">self</span></span><span class="return-annotation">):</span></span>
+
+                <label class="view-source-button" for="ZstdCofferFile.close-view-source"><span>View Source</span></label>
+
+    </div>
+    <a class="headerlink" href="#ZstdCofferFile.close"></a>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="ZstdCofferFile.close-131"><a href="#ZstdCofferFile.close-131"><span class="linenos">131</span></a>    <span class="k">def</span><span class="w"> </span><span class="nf">close</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+</span><span id="ZstdCofferFile.close-132"><a href="#ZstdCofferFile.close-132"><span class="linenos">132</span></a>        <span class="n">inner</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_encrypted_attr</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+</span><span id="ZstdCofferFile.close-133"><a href="#ZstdCofferFile.close-133"><span class="linenos">133</span></a>        <span class="k">try</span><span class="p">:</span>
+</span><span id="ZstdCofferFile.close-134"><a href="#ZstdCofferFile.close-134"><span class="linenos">134</span></a>            <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</span><span id="ZstdCofferFile.close-135"><a href="#ZstdCofferFile.close-135"><span class="linenos">135</span></a>        <span class="k">except</span> <span class="ne">BaseException</span><span class="p">:</span>
+</span><span id="ZstdCofferFile.close-136"><a href="#ZstdCofferFile.close-136"><span class="linenos">136</span></a>            <span class="c1"># What zstd had not flushed is lost: never seal or commit the rest</span>
+</span><span id="ZstdCofferFile.close-137"><a href="#ZstdCofferFile.close-137"><span class="linenos">137</span></a>            <span class="k">if</span> <span class="n">inner</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="ZstdCofferFile.close-138"><a href="#ZstdCofferFile.close-138"><span class="linenos">138</span></a>                <span class="n">inner</span><span class="o">.</span><span class="n">abort</span><span class="p">()</span>
+</span><span id="ZstdCofferFile.close-139"><a href="#ZstdCofferFile.close-139"><span class="linenos">139</span></a>            <span class="k">raise</span>
+</span><span id="ZstdCofferFile.close-140"><a href="#ZstdCofferFile.close-140"><span class="linenos">140</span></a>        <span class="k">finally</span><span class="p">:</span>
+</span><span id="ZstdCofferFile.close-141"><a href="#ZstdCofferFile.close-141"><span class="linenos">141</span></a>            <span class="k">if</span> <span class="n">inner</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="ZstdCofferFile.close-142"><a href="#ZstdCofferFile.close-142"><span class="linenos">142</span></a>                <span class="n">inner</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</span></pre></div>
+
+
+            <div class="docstring"><p>Flush and close the file.</p>
+
+<p>May be called multiple times. Once the file has been closed,
+any other operation on it will raise ValueError.</p>
+</div>
+
+
+                            </div>
+                            <div class="inherited">
+                                <h5>Inherited Members</h5>
+                                <dl>
+                                    <div><dt><a href="../cofferfile.html#AbortOnErrorMixin">cofferfile.AbortOnErrorMixin</a></dt>
+                                <dd id="ZstdCofferFile.abort" class="function"><a href="../cofferfile.html#AbortOnErrorMixin.abort">abort</a></dd>
+
+            </div>
+                                </dl>
+                            </div>
+                </section>
+                <section id="open_zstd">
+                            <input id="open_zstd-view-source" class="view-source-toggle-state" type="checkbox" aria-hidden="true" tabindex="-1">
+<div class="attr function">
+            
+        <span class="def">def</span>
+        <span class="name">open_zstd</span><span class="signature pdoc-code multiline">(<span class="param">	<span class="n">coffer_cls</span>,</span><span class="param">	<span class="n">filename</span>,</span><span class="param">	<span class="n">mode</span><span class="o">=</span><span class="s1">'rb'</span>,</span><span class="param">	<span class="n">encoding</span><span class="o">=</span><span class="kc">None</span>,</span><span class="param">	<span class="n">errors</span><span class="o">=</span><span class="kc">None</span>,</span><span class="param">	<span class="n">newline</span><span class="o">=</span><span class="kc">None</span>,</span><span class="param">	<span class="o">**</span><span class="n">kwargs</span></span><span class="return-annotation">):</span></span>
+
+                <label class="view-source-button" for="open_zstd-view-source"><span>View Source</span></label>
+
+    </div>
+    <a class="headerlink" href="#open_zstd"></a>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="open_zstd-145"><a href="#open_zstd-145"><span class="linenos">145</span></a><span class="k">def</span><span class="w"> </span><span class="nf">open_zstd</span><span class="p">(</span><span class="n">coffer_cls</span><span class="p">,</span> <span class="n">filename</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="s2">"rb"</span><span class="p">,</span> <span class="n">encoding</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">errors</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">newline</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+</span><span id="open_zstd-146"><a href="#open_zstd-146"><span class="linenos">146</span></a>        <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
+</span><span id="open_zstd-147"><a href="#open_zstd-147"><span class="linenos">147</span></a><span class="w">    </span><span class="sd">"""``open()`` of a :class:`ZstdCofferFile` subclass, binary or text."""</span>
+</span><span id="open_zstd-148"><a href="#open_zstd-148"><span class="linenos">148</span></a>    <span class="k">return</span> <span class="n">_open_cls</span><span class="p">(</span><span class="n">filename</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="n">mode</span><span class="p">,</span> <span class="n">encoding</span><span class="o">=</span><span class="n">encoding</span><span class="p">,</span> <span class="n">errors</span><span class="o">=</span><span class="n">errors</span><span class="p">,</span> <span class="n">newline</span><span class="o">=</span><span class="n">newline</span><span class="p">,</span>
+</span><span id="open_zstd-149"><a href="#open_zstd-149"><span class="linenos">149</span></a>        <span class="n">coffer_cls</span><span class="o">=</span><span class="n">coffer_cls</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
+</span></pre></div>
+
+
+            <div class="docstring"><p><code>open()</code> of a <code><a href="#ZstdCofferFile">ZstdCofferFile</a></code> subclass, binary or text.</p>
+</div>
+
 
                 </section>
     </main>
