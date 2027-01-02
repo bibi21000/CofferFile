@@ -155,7 +155,7 @@ release-check:
 		|| { echo "ERROR: cofferfile ${VERSION} is already on PyPI"; exit 1; }
 	@${PYTHON} scripts/sync_version.py --check \
 		|| { echo "ERROR: cofferfile-test is not synced. Run 'make sync-version'"; exit 1; }
-#~ 	$(MAKE) $(RELEASE_CHECKS)
+	$(MAKE) $(RELEASE_CHECKS)
 	@echo "== Ready to release v${VERSION}"
 
 release: release-check
