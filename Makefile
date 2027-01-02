@@ -6,7 +6,7 @@ PYTHON:=python3
 endif
 VERSION := $(shell grep -m 1 '^version' pyproject.toml | tr -s ' ' | tr -d '"' | tr -d "'" | cut -d' ' -f3)
 
-.PHONY: venv tests build checkpypi guard-manual-upload testpypi pypi doc ruff bandit benchmark runtime release release-check
+.PHONY: venv tests build checkpypi guard-manual-upload testpypi pypi doc ruff bandit benchmark runtime release release-check sync-version
 
 venv:
 	${PYTHON} -m venv venv
@@ -62,6 +62,10 @@ pypi: guard-manual-upload checkpypi
 
 doc:
 	./venv/bin/pdoc --output-directory docs cofferfile/decorator.py cofferfile/zstd.py cofferfile/__init__.py
+
+# Copy the version of cofferfile to cofferfile-tests: `make sync-version`
+sync-version:
+	${PYTHON} scripts/sync_version.py
 
 ruff:
 	./venv/bin/ruff check cofferfile/
