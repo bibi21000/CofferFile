@@ -8,7 +8,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 ## [Unreleased]
 
 
-## [3.0.0] - unreleased
+## [3.0.1] - 2027/01/02
+
+ - Publish coffer-tests on pypi
+
+
+## [3.0.0] - 2027/01/01
 
 Major release: see [UPGRADING.md](UPGRADING.md#upgrading-from-210-to-30). The cipher suites and the key
 derivation profiles do not change.
