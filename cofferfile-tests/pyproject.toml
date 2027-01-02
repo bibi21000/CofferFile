@@ -1,13 +1,13 @@
 [project]
 name = "cofferfile-tests"
-version = "3.0.0"
+version = "3.0.1"
 description = "Contract and backward compatibility tests of the cofferfile cipher packages."
 readme = "README.md"
 requires-python = ">= 3.11"
 license = "MIT"
 authors = [{name = "bibi21000", email = "bibi21000@gmail.com"}]
 # The contract checks format details: it follows cofferfile exactly.
-dependencies = ["cofferfile==3.0.0", "pytest", "pyzstd", "filelock"]
+dependencies = ["cofferfile==3.0.1", "pytest", "pyzstd", "filelock"]
 
 [project.urls]
 HomePage = "https://github.com/bibi21000/CofferFile"
