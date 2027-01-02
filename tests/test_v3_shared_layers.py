@@ -52,6 +52,8 @@ def test_zstd_round_trip_context_and_anchor(tmp_path, mode, data):
     text = {"encoding": "utf-8"} if "t" in mode else {}
     with open_zstd(Zstd, path, mode, context="c", **text) as f:
         f.write(data)
+    if "t" not in mode:
+        assert f.anchor is not None
     with open_zstd(Zstd, path, mode.replace("w", "r"), context="c", **text) as f:
         assert f.read() == data
     with pytest.raises(IntegrityError, match="context"), Zstd(path, "rb") as f:
@@ -112,6 +114,37 @@ def test_tar_append_to_a_missing_file_creates_it(tmp_path, mode):
     with Tar(tmp_path / "new", mode) as tar:
         add(tar, "one", b"1")
     assert content(tmp_path / "new") == {"one": b"1"}
+
+
+def test_tar_append_requires_an_empty_fileobj():
+    with pytest.raises(ValueError, match="empty seekable file object"):
+        Tar(fileobj=io.BytesIO(b"not empty"), mode="a")
+
+
+@pytest.mark.skipif(os.name != "posix", reason="symbolic links")
+def test_tar_append_through_a_link_requires_opt_in(tmp_path):
+    target = tmp_path / "target.tar"
+    with Tar(target, "w") as tar:
+        add(tar, "one", b"1")
+    link = tmp_path / "link.tar"
+    os.symlink(target, link)
+
+    with pytest.raises(OSError):
+        Tar(link, "a")
+    with Tar(link, "a", nofollow=False) as tar:
+        add(tar, "two", b"2")
+    assert content(target) == {"one": b"1", "two": b"2"}
+    assert link.is_symlink()
+
+
+def test_tar_anchor_repr_and_binary_open(tmp_path):
+    path = tmp_path / "archive.tar"
+    with Tar(path, "w") as tar:
+        add(tar, "one", b"1")
+    assert tar.anchor is not None
+    assert repr(tar).startswith("<Tar ")
+    with pytest.raises(ValueError, match="binary"):
+        open_tar(Tar, path, "rt")
 
 
 @pytest.mark.parametrize("failure", ["context", "with-block", "damaged"])

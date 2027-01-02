@@ -309,3 +309,17 @@ def test_close_with_a_file_object_which_is_false_still_writes_everything():
     buf.seek(0)
     with IdentityFile(fileobj=buf, mode="rb") as r:
         assert r.read() == b"payload"
+
+
+def test_v2_chunk_parser_rejects_malformed_headers():
+    fmt = formats.get_chunk_format(2)
+    with pytest.raises(IntegrityError, match="too short"):
+        fmt._parse(b"")
+
+    wrong_version = fmt.HEADER.pack(1, bytes(16), 0, 0, 0)
+    with pytest.raises(IntegrityError, match="does not match"):
+        fmt._parse(wrong_version)
+
+    unknown_flags = fmt.HEADER.pack(2, bytes(16), 0, 0x80, 0)
+    with pytest.raises(errors.UnsupportedVersionError, match="Unknown chunk flags"):
+        fmt._parse(unknown_flags)
