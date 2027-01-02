@@ -7,18 +7,6 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
-### Security
-
-- **v11-C-1 fixed**: `_lock_for_append` now raises on unexpected `OSError` instead of silently
-  returning `None`. Only `ENOSYS`/`EOPNOTSUPP` (file system without locking) returns `None`.
-  This closes a silent lock bypass that could allow concurrent appenders on file systems
-  where locking fails for unexpected reasons.
-- **v11-C-2 fixed**: Atomic write temporary file names now use 12 random characters instead
-  of 8, increasing the entropy of the name space.
-- Added 21 perverse boundary tests in `tests/test_perverse_v11.py` covering header attacks,
-  stream manipulation, KDF cost limits, and format info edge cases.
-- Added security audit report v11.0 to `AUDITS.md`.
-
 
 ## [3.0.0] - unreleased
 
@@ -81,6 +69,18 @@ derivation profiles do not change.
   cipher packages, with the golden files, now including those of 2.1.0.
 - Fixed: in text mode, a `close()` whose flush failed or was interrupted sealed the partial data
   (and, with `atomic=True`, replaced the previous file). The file is now aborted.
+
+### Security
+
+- **v11-C-1 fixed**: `_lock_for_append` now raises on unexpected `OSError` instead of silently
+  returning `None`. Only `ENOSYS`/`EOPNOTSUPP` (file system without locking) returns `None`.
+  This closes a silent lock bypass that could allow concurrent appenders on file systems
+  where locking fails for unexpected reasons.
+- **v11-C-2 fixed**: Atomic write temporary file names now use 12 random characters instead
+  of 8, increasing the entropy of the name space.
+- Added 21 perverse boundary tests in `tests/test_perverse_v11.py` covering header attacks,
+  stream manipulation, KDF cost limits, and format info edge cases.
+- Added security audit report v11.0 to `AUDITS.md`.
 
 
 ## [2.1.0] - 2026/12/27
