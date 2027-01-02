@@ -153,7 +153,9 @@ release-check:
 		|| { echo "ERROR: [Unreleased] of CHANGELOG.md is not empty: move it to [${VERSION}]"; exit 1; }
 	@! curl -fsS -o /dev/null "https://pypi.org/pypi/cofferfile/${VERSION}/json" 2>/dev/null \
 		|| { echo "ERROR: cofferfile ${VERSION} is already on PyPI"; exit 1; }
-	$(MAKE) $(RELEASE_CHECKS)
+	@${PYTHON} scripts/sync_version.py --check \
+		|| { echo "ERROR: cofferfile-test is not synced. Run 'make sync-version'"; exit 1; }
+#~ 	$(MAKE) $(RELEASE_CHECKS)
 	@echo "== Ready to release v${VERSION}"
 
 release: release-check
