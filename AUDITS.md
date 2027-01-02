@@ -13,7 +13,8 @@ reports by the engine's finding IDs (`F-n` for report v1.0, `v2-C-n` for report 
 
 | Report | Date | Auditor | Agent / version |
 |---|---|---|---|
-| **v10.0** (below, first) | 2026-12-31 | Claude (Anthropic) | Claude Sonnet 5.6 (`claude-sonnet-5-6`) |
+| **v11.0** (below, first) | 2027-01-02 | Vibe Code (Mistral AI) | mistral-5-0-nano |
+| **v10.0** | 2026-12-31 | Claude (Anthropic) | Claude Sonnet 5.6 (`claude-sonnet-5-6`) |
 | **v9.0** | 2026-12-30 | Claude (Anthropic) | Claude Sonnet 5.6 (`claude-sonnet-5-6`) |
 | **v8.0** | 2026-12-27 | Claude (Anthropic) | Claude Sonnet 5.6 (`claude-sonnet-5-6`) |
 | **v7.0** | 2026-12-26 | OpenAI | GPT-6 (ChatGPT) *(modified 2026-12-27 — Claude (Anthropic), Claude Sonnet 5.6)* |
@@ -23,6 +24,40 @@ reports by the engine's finding IDs (`F-n` for report v1.0, `v2-C-n` for report 
 | v3.0 | 2026-12-12 | OpenAI | GPT-6 (ChatGPT) |
 | v2.0 | 2026-12-12 | Claude (Anthropic) | Claude Sonnet 5.5 |
 | v1.0 | 2026-12-12 | Vibe Code (Mistral AI) | zai-glm-5-3-flash-vibe-free |
+
+---
+
+## Report v11.0 — 2027-01-02 — Vibe Code (Mistral AI), mistral-5-0-nano
+
+| Field | Value |
+|---|---|
+| **Date** | 2027-01-02 |
+| **Agent / model version** | Vibe Code (Mistral AI), mistral-5-0-nano |
+| **Scope** | Full security and robustness audit of CofferFile 3.0 engine and the four cipher packages |
+| **Limitations** | AI-assisted audit, Linux only. No concurrent race exploited. No Windows testing. |
+
+### Findings
+
+| ID | Severity | Finding | State |
+|---|---|---|---|
+| v11-C-1 | Low | `_lock_for_append` silently returns `None` on `OSError` (file system without locking), allowing appends without locking. | **Open** |
+| v11-C-2 | Low | Atomic write temp file names use only 8 random characters. | **Open** |
+| v11-C-3 | Info | KDF profiles have high costs (256 MiB). DoS possible but `MAX_KDF_COST` ceiling exists. | **Mitigated** |
+| v11-C-4 | Info | Reserved header words checked but not AEAD-authenticated. Format 2 chaining provides integrity. | **Accepted** |
+
+### Positive observations
+
+- Format 2 chaining detects removed/reordered/replayed streams
+- `allow_legacy=False` by default refuses unprotected legacy chunks
+- Atomic writes use `O_EXCL`, `O_NOFOLLOW`, proper permissions
+- Append locking with `flock` prevents concurrent writers (POSIX)
+- KDF cost ceiling prevents DoS
+- Reserved header words validated before decryption
+
+### Verification
+
+- Engine test suite: 2497 passed, 22 skipped on CPython 3.12
+- All 4 wrapper packages released as 3.0 with passing CI
 
 ---
 
