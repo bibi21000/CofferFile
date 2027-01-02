@@ -6,7 +6,7 @@ import shutil
 
 import pytest
 
-from cofferfile import read_format_info
+from cofferfile import cli, read_format_info
 from cofferfile.cli import main
 
 from . import legacy_cases as lc
@@ -121,3 +121,43 @@ def test_a_link_is_refused(tmp_path, one):
     before = path.read_bytes()
     assert main(["convert", "--cipher", "aes", "--key-file", key, str(link)]) == 1
     assert link.is_symlink() and path.read_bytes() == before
+
+
+def test_cli_reports_bad_inputs_and_missing_environment(tmp_path, monkeypatch, capsys):
+    key = tmp_path / "key"
+    key.write_bytes(b"00" * 32)
+    empty = tmp_path / "empty"
+    empty.write_bytes(b"")
+    directory = tmp_path / "directory"
+    directory.mkdir()
+
+    assert main(["convert", "--cipher", "aes", "--key-file", str(key), str(empty)]) == 1
+    assert main(["convert", "--cipher", "aes", "--key-file", str(key), str(directory)]) == 1
+    assert main(["info", str(tmp_path / "missing")]) == 1
+    assert main(["convert", "--cipher", "aes", "--key-file", str(key), "--output",
+        str(tmp_path / "out"), str(empty), str(empty)]) == 1
+
+    monkeypatch.delenv("COFFERF_TEST_MISSING", raising=False)
+    assert main(["convert", "--cipher", "aes", "--key-env", "COFFERF_TEST_MISSING",
+        str(empty)]) == 1
+    errors = capsys.readouterr().err
+    assert "empty file" in errors
+    assert "not a regular file" in errors
+    assert "--output needs exactly one file" in errors
+    assert "environment variable COFFERF_TEST_MISSING is not set" in errors
+
+
+def test_load_key_supports_hex_encoding(tmp_path):
+    key = tmp_path / "key"
+    key.write_text("00112233445566778899aabbccddeeff")
+    args = cli.parser().parse_args(["convert", "--cipher", "aes", "--key-file", str(key),
+        "--key-encoding", "hex", "input"])
+    assert cli.load_key(args) == {"aes_key": bytes.fromhex(key.read_text())}
+
+
+def test_load_key_rejects_a_missing_environment_variable(monkeypatch):
+    monkeypatch.delenv("COFFERF_TEST_MISSING", raising=False)
+    args = cli.parser().parse_args(["convert", "--cipher", "aes", "--key-env",
+        "COFFERF_TEST_MISSING", "input"])
+    with pytest.raises(cli.CliError, match="COFFERF_TEST_MISSING"):
+        cli.load_key(args)
